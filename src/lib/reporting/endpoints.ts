@@ -1,13 +1,14 @@
-import { ensureCostConfig, type CostConfigRecord } from './costs'
+import { ensureCostConfig, estimateItems, provenanceOf, type CostConfigRecord } from './costs'
 import type { ReportingCtx, ReportingResult } from './http'
 import {
-  firstOrderIds, funnelPostPurchaseLists, listEvents, listSubscriptions, loadOrderFacts, orderIdsForCustomers, orderIdsForParents,
+  firstOrderIds, funnelPostPurchaseLists, listCheckoutSessions, listEvents, listSubscriptions, loadOrderFacts, orderIdsForCustomers, orderIdsForParents,
   orderIdsForSubscriptions, orderIdsInRange, pageOrderIds, refundOrderIdsInRange,
 } from './loader'
 import { pageRows, ReportingError } from './params'
+import { bumpValueOf, funnelDailyRows, type UpsellOutcome } from './funnel'
 import {
   brandOf, costRow, customerKey, customerRows, dailySummaryRows, day, dec, grossOf, iso, isPostPurchase, isRenewal, month, orderRow,
-  refundRows, refundedOf, sha256Email, touchOf, upsellRow, checkoutVariantOf, type OrderFact,
+  refundRows, refundedOf, sha256Email, touchOf, upsellRow, checkoutVariantOf, isTestOrder, discountCodeOf, type OrderFact,
 } from './rows'
 
 /** Endpoint handlers. Each returns flat rows (≤ 60 columns, Reportslayer's per-table limit) + the next cursor. */
@@ -29,10 +30,10 @@ export async function costsEndpoint({ container: c, params: p }: ReportingCtx): 
   const { ids, next } = await pageOrderIds(c, p)
   const facts = await loadOrderFacts(c, ids)
   const cfgs = await costConfigs(c, brandsOf(facts, p).length ? brandsOf(facts, p) : ['ritora'])
-  return { rows: facts.map(f => costRow(f, cfgs)), next, meta: { cost_configs: cfgs.map(configSummary), cost_note: 'Costs come from dr_cost_config (versioned, admin-editable). cost_placeholder=true rows use PLACEHOLDER values, not actuals.' } }
+  return { rows: facts.map(f => costRow(f, cfgs)), next, meta: { cost_configs: cfgs.map(configSummary), cost_note: 'Costs come from dr_cost_config (versioned, admin-editable). Every cost item carries provenance (confirmed | estimate); cost_estimate_items lists the estimated items that priced the row, cost_all_confirmed=true only when none did.' } }
 }
 
-export const configSummary = (c: CostConfigRecord) => ({ brand: c.brand, version: c.version, status: c.status, effective_from: iso(c.effective_from as any), placeholder: c.placeholder, source: c.source })
+export const configSummary = (c: CostConfigRecord) => ({ brand: c.brand, version: c.version, status: c.status, effective_from: iso(c.effective_from as any), placeholder: c.placeholder, source: c.source, estimate_items: estimateItems(c.data) })
 
 /** The cost config itself, flattened: one row per (version, component, key). */
 export async function costConfigEndpoint({ container: c, params: p }: ReportingCtx): Promise<ReportingResult> {
@@ -41,12 +42,17 @@ export async function costConfigEndpoint({ container: c, params: p }: ReportingC
   for (const cfg of cfgs) {
     const base = { brand: cfg.brand, version: cfg.version, status: cfg.status, effective_from: iso(cfg.effective_from as any), placeholder: cfg.placeholder, source: cfg.source }
     const d = cfg.data
-    for (const [k, v] of Object.entries(d.sku_cogs_minor)) rows.push({ ...base, component: 'cogs_per_unit', key: k, value_minor: v, value: dec(v), pct: null })
-    if (d.default_cogs_minor !== null) rows.push({ ...base, component: 'cogs_per_unit', key: '*default', value_minor: d.default_cogs_minor, value: dec(d.default_cogs_minor), pct: null })
-    for (const [k, v] of Object.entries(d.packaging_minor_per_order)) rows.push({ ...base, component: 'packaging_per_order', key: k, value_minor: v, value: dec(v), pct: null })
-    for (const [k, v] of Object.entries(d.fulfilment_minor_per_order)) rows.push({ ...base, component: 'fulfilment_per_order', key: k, value_minor: v, value: dec(v), pct: null })
-    for (const [m, steps] of Object.entries(d.shipping_cost_minor)) for (const [u, v] of Object.entries(steps)) rows.push({ ...base, component: 'shipping_cost_by_units', key: `${m}:${u}+`, value_minor: v, value: dec(v), pct: null })
-    for (const [k, f] of Object.entries(d.payment_fees)) rows.push({ ...base, component: 'payment_fee', key: k, value_minor: f.fixed_minor, value: dec(f.fixed_minor), pct: f.pct })
+    const item = (component: string, key: string, provKey: string, value_minor: number, pct: number | null) => {
+      const pv = provenanceOf(d, component, provKey)
+      rows.push({ ...base, component, key, value_minor, value: dec(value_minor), pct,
+        item_status: pv.status, is_estimate: pv.status !== 'confirmed', item_basis: pv.basis ?? null, item_source: pv.source, item_as_of: pv.as_of || null, item_url: pv.url ?? null, item_note: pv.note ?? null })
+    }
+    for (const [k, v] of Object.entries(d.sku_cogs_minor)) item('cogs_per_unit', k, k, v, null)
+    if (d.default_cogs_minor !== null && d.default_cogs_minor !== undefined) item('cogs_per_unit', '*default', '*default', d.default_cogs_minor, null)
+    for (const [k, v] of Object.entries(d.packaging_minor_per_order)) item('packaging_per_order', k, k, v, null)
+    for (const [k, v] of Object.entries(d.fulfilment_minor_per_order)) item('fulfilment_per_order', k, k, v, null)
+    for (const [m, steps] of Object.entries(d.shipping_cost_minor)) for (const [u, v] of Object.entries(steps)) item('shipping_cost_by_units', `${m}:${u}+`, m, v, null)
+    for (const [k, f] of Object.entries(d.payment_fees)) item('payment_fee', k, k, f.fixed_minor, f.pct)
   }
   const pg = pageRows(rows, p)
   return { rows: pg.rows, next: pg.next, total: pg.total, meta: { cost_configs: cfgs.map(configSummary) } }
@@ -112,6 +118,7 @@ export async function subscriptionsEndpoint({ container: c, params: p }: Reporti
       next_discount_percent: s.next_discount_percent ?? null, renewals_count: s.renewal_index, failed_attempts: s.failed_attempts, first_failed_at: iso(s.first_failed_at), is_past_due: s.status === 'past_due',
       orders_count: orders.length, total_paid_minor: paid, total_paid: dec(paid), refunded_minor: refunded, refunded: dec(refunded), net_paid_minor: paid - refunded, net_paid: dec(paid - refunded),
       origin_order_id: s.origin_order_id, funnel_id: origin?.meta?.funnel_id ?? null, checkout_variant: origin ? checkoutVariantOf(origin) : s.experiment?.checkout_version ?? null,
+      discount_code: origin ? discountCodeOf(origin) : s.renewal_promotion?.code ?? null, renewal_discount_code: s.renewal_promotion?.code ?? null,
       experiment_arm: s.experiment?.arm ?? null, provider: s.payment_provider, seller_entity: s.seller_entity ?? null,
       utm_source: t.utm_source ?? null, utm_campaign: t.utm_campaign ?? null, utm_content: t.utm_content ?? null, ad_id: s.attribution?.ad_id ?? null, creative_id: s.attribution?.creative_id ?? null,
       is_test: !!(s.test || s.controlled_test), updated_at: iso(s.updated_at),
@@ -178,6 +185,47 @@ export async function upsellsEndpoint({ container: c, params: p, now }: Reportin
   })
   const pg = pageRows(rows, p)
   return { rows: pg.rows, next: pg.next, total: pg.total, meta: { offer_signal: "'event' = Post Purchase Offered/Declined events; 'inferred' = eligible order (saved payment method + post-purchase list), declined after the window", window_minutes: window } }
+}
+
+/**
+ * Checkout funnel per day (cohort of sessions started that day): sessions → contact → shipping → payment info → submit →
+ * orders → bump → post-purchase → subscriptions, with conversion rates. Source: DR carts + order_cart + the funnel step
+ * events in dr_event_log + the upsell logic of /upsells.
+ */
+export async function funnelDailyEndpoint({ container: c, params: p, now }: ReportingCtx): Promise<ReportingResult> {
+  const sessions = await listCheckoutSessions(c, p)
+  const orderIds = [...new Set(sessions.map(s => s.order_id).filter(Boolean) as string[])]
+  const facts = orderIds.length ? await loadOrderFacts(c, orderIds) : []
+  const orders = new Map(facts.filter(f => p.include_test || !isTestOrder(f)).map(f => [f.id, f]))
+  const parents = [...orders.values()].filter(f => !isRenewal(f) && !isPostPurchase(f))
+  const pids = parents.map(f => f.id)
+  const children = pids.length ? await loadOrderFacts(c, await orderIdsForParents(c, pids)) : []
+  const evs = pids.length ? await listEvents(c, { ...p, markets: null }, ['Post Purchase Offered', 'Post Purchase Declined'], { range: false, orderIds: pids }) : []
+  const offered = new Map<string, { at: Date; offer_ids: string[] }>(), declined = new Map<string, Date>()
+  for (const e of evs) {
+    if (e.name === 'Post Purchase Offered') offered.set(e.order_id, { at: new Date(e.occurred_at), offer_ids: e.payload?.offer_ids ?? [] })
+    else declined.set(e.order_id, new Date(e.occurred_at))
+  }
+  const lists = await funnelPostPurchaseLists(c)
+  const window = Number(process.env.REPORTING_UPSELL_WINDOW_MINUTES ?? 60)
+  const upsells = new Map<string, UpsellOutcome>()
+  for (const f of parents) {
+    const fl = f.meta?.funnel_id ? lists.get(`${f.meta.funnel_id}@${f.meta.funnel_version}`) ?? lists.get(f.meta.funnel_id) ?? [] : []
+    const u = upsellRow(f, children, { offered: offered.get(f.id), declined: declined.get(f.id) }, fl.length ? fl : f.meta?.offer?.snapshot?.post_purchase_offer_ids ?? [], now, window)
+    upsells.set(f.id, { offered: u.offered, accepted: u.accepted, declined: u.declined, accepted_gross_minor: u.accepted_gross_minor })
+  }
+  const bumps = new Map(facts.map(f => [f.id, bumpValueOf(f.items)]))
+  const rows = funnelDailyRows(sessions, orders, upsells, bumps)
+  const pg = pageRows(rows, p)
+  return {
+    rows: pg.rows, next: pg.next, total: pg.total,
+    meta: {
+      attribution: 'every step on the day the checkout session started (UTC); a session = one DR checkout cart',
+      steps: 'checkout_started → contact_submitted → shipping_submitted → payment_info_submitted → submit_attempted → orders; post-purchase per order (pp_offered / pp_accepted / pp_declined); subscriptions_started',
+      not_recorded: 'landing-page sessions / product views are browser-pixel data and are not in Medusa; sessions = checkout sessions',
+      upsell_window_minutes: window,
+    },
+  }
 }
 
 export { ReportingError }

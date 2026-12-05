@@ -1,5 +1,6 @@
 import { medusaIntegrationTestRunner } from '@medusajs/test-utils'
 import { randomUUID } from 'node:crypto'
+import { spawn } from 'node:child_process'
 import { capturePaymentWorkflow, refundPaymentWorkflow } from '@medusajs/medusa/core-flows'
 import { seedRitora } from '../../src/lib/seed-ritora'
 import { runRenewals } from '../../src/lib/subscriptions'
@@ -169,11 +170,68 @@ medusaIntegrationTestRunner({
       expect(ups.find((u: any) => u.parent_order_id === ids.subOrder)).toMatchObject({ offered: true, status: 'accepted', accepted_order_ids: ids.upsell, accepted_gross_minor: expect.any(Number), offered_offer_ids: 'ritora-metabolism' })
       expect(ups.find((u: any) => u.parent_order_id === ids.upsell)).toBeUndefined() // upsell orders are not parents
       const costs = await api.get(`/reporting/v1/costs?${range()}`, auth())
-      expect(costs.data.meta.cost_configs[0]).toMatchObject({ brand: 'ritora', version: 1, placeholder: true, source: expect.stringContaining('PLACEHOLDER') })
+      // Ritora is seeded with the SOURCED table: COGS owner-stated (confirmed), the rest estimates with provenance
+      expect(costs.data.meta.cost_configs[0]).toMatchObject({ brand: 'ritora', version: 1, placeholder: true, source: expect.stringContaining('Sourced'), estimate_items: expect.arrayContaining(['packaging_per_order:default']) })
       const cr = costs.data.data.find((r: any) => r.order_id === ids.subOrder)
-      expect(cr).toMatchObject({ cogs_minor: 600, cost_placeholder: true, cost_version: 1, payment_fee_source: 'model' })
+      expect(cr).toMatchObject({ cogs_minor: 600, cost_placeholder: true, cost_version: 1, payment_fee_source: 'provider', cost_all_confirmed: false, discount_code: null })
+      // the payments ledger recorded the (manual_test) charge with its fee → provider fee, so the PSP fee is not an estimate
+      expect(cr.cost_estimate_items).toContain('shipping_cost_by_units:default')
+      expect(cr.cost_estimate_items).not.toContain('payment_fee')
+      expect(cr.cost_estimate_items).not.toContain('cogs_per_unit')
       const cfg = (await api.get('/reporting/v1/costs/config', auth())).data.data
-      expect(cfg.find((r: any) => r.component === 'cogs_per_unit' && r.key === 'RIT-RELAX-POUCH-30')).toMatchObject({ value_minor: 200, placeholder: true })
+      expect(cfg.find((r: any) => r.component === 'cogs_per_unit' && r.key === 'RIT-RELAX-POUCH-30')).toMatchObject({ value_minor: 200, placeholder: true, item_status: 'confirmed', is_estimate: false, item_basis: 'owner_stated', item_as_of: '2026-12-05' })
+      expect(cfg.find((r: any) => r.component === 'payment_fee' && r.key === 'stripe')).toMatchObject({ pct: 0.015, value_minor: 25, item_status: 'estimate', item_basis: 'published_rate', item_url: 'https://stripe.com/ie/pricing' })
+      expect(cfg.filter((r: any) => r.component === 'shipping_cost_by_units').every((r: any) => r.is_estimate)).toBe(true)
+    })
+
+    it('funnel_daily: sessions → steps → orders, post-purchase and subscriptions; test sessions excluded', async () => {
+      // one session abandoned after the address, one after payment info
+      const a = await api.post('/store/dr/checkout/sessions', { offer_id: 'ritora-relax', tier_id: '2+1', purchase: 'one_time', market: 'es', locale: 'es-ES', attribution: attribution(), experiment }, hdr())
+      await api.patch(`/store/dr/checkout/sessions/${a.data.session_id}`, { email: 'abandon@example.com', shipping_address: addr }, hdr())
+      const b = await api.post('/store/dr/checkout/sessions', { offer_id: 'ritora-relax', tier_id: '2+1', purchase: 'one_time', market: 'es', locale: 'es-ES', attribution: attribution(), experiment }, hdr())
+      await api.patch(`/store/dr/checkout/sessions/${b.data.session_id}`, { email: 'pay@example.com', shipping_address: addr }, hdr())
+      await api.post(`/store/dr/checkout/sessions/${b.data.session_id}/payment`, { provider: 'manual_test', idempotency_key: 'p', express: true }, hdr())
+      const r = await api.get(`/reporting/v1/funnel_daily?${range()}`, auth())
+      expect(r.status).toBe(200)
+      const rows = r.data.data
+      const orders = (await api.get(`/reporting/v1/orders?${range()}`, auth())).data.data
+      const acq = orders.filter((o: any) => !o.is_renewal && !o.is_post_purchase)
+      expect(sum(rows, 'sessions')).toBe(acq.length + 2) // every acquisition order came from a session, + 2 abandoned; test session excluded
+      expect(sum(rows, 'orders')).toBe(acq.length)
+      expect(sum(rows, 'order_value_minor')).toBe(sum(acq, 'gross_minor'))
+      expect(sum(rows, 'shipping_submitted')).toBe(acq.length + 2)
+      expect(sum(rows, 'payment_info_submitted')).toBe(acq.length + 1)
+      expect(sum(rows, 'submit_attempted')).toBe(acq.length)
+      expect(sum(rows, 'subscriptions_started')).toBe(acq.filter((o: any) => o.purchase_type === 'subscription').length)
+      expect(sum(rows, 'pp_accepted')).toBe(1)
+      const f = rows.find((x: any) => x.funnel_id === 'rep-funnel')
+      expect(f).toMatchObject({ checkout_type: 'funnel', checkout_variant: 'dr-onepage@1', purchase_mode: 'subscription', utm_source: 'facebook', utm_campaign: 'launch', orders: 1, pp_offered: 1, pp_accepted: 1, pp_take_rate: 1, subscriptions_started: 1 })
+      expect(rows.find((x: any) => x.checkout_type === 'express')).toMatchObject({ sessions: 1, payment_info_submitted: 1, orders: 0, conversion_rate: 0 })
+      for (const x of rows) expect(Object.keys(x).length).toBeLessThanOrEqual(60)
+      const withTest = (await api.get(`/reporting/v1/funnel_daily?${range()}&include_test=1`, auth())).data.data
+      expect(sum(withTest, 'sessions')).toBe(sum(rows, 'sessions') + 1)
+      // step events are warehouse rows only (never on the lifecycle bus)
+      const evs = await (getContainer().resolve('dr_event') as any).listDrEventLogs({ name: ['Checkout Submitted', 'Checkout Payment Info', 'Checkout Shipping Submitted'] })
+      expect(evs.length).toBeGreaterThan(0)
+      expect((await api.get('/reporting/v1')).data).toMatchObject({ base_url: 'https://medusa.datops.dev/reporting/v1', endpoints: expect.arrayContaining(['/reporting/v1/funnel_daily']) })
+    })
+
+    it('scripts/reporting-smoke.sh passes against the running API and never prints the key', async () => {
+      const smokeKey = (await createReportingKey(getContainer(), { name: 'smoke' })).key
+      const base = String((api as any).defaults?.baseURL ?? '').replace(/\/$/, '')
+      expect(base).toMatch(/^http/)
+      // async spawn: the API runs in THIS process, so a blocking spawnSync would starve it
+      const r = await new Promise<{ status: number | null; out: string }>(resolve => {
+        const ch = spawn('bash', ['scripts/reporting-smoke.sh'], { env: { ...process.env, DCR_KEY: smokeKey, BASE: base, START: addDays(new Date(), -2).toISOString().slice(0, 10), END: addDays(new Date(), 2).toISOString().slice(0, 10) } })
+        let out = ''
+        ch.stdout.on('data', d => { out += d }); ch.stderr.on('data', d => { out += d })
+        ch.on('close', status => resolve({ status, out }))
+      })
+      const out = r.out
+      if (r.status !== 0) console.log(out)
+      expect(r.status).toBe(0)
+      expect(out).toMatch(/13 passed, 0 failed/)
+      expect(out).not.toContain(smokeKey.slice(4))
     })
 
     it('rate limiting per key → 429 with Retry-After', async () => {

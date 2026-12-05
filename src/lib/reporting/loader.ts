@@ -58,9 +58,14 @@ export async function loadOrderFacts(c: any, ids: string[]): Promise<OrderFact[]
   const pays = new Map<string, any[]>()
   const refs = new Map<string, RefundFact[]>()
   const fees = new Map<string, number | null>()
+  const promos = new Map<string, string[]>()
   for (const part of chunks(ids)) {
-    for (const r of await k({ o: 'order' }).select('o.id', 'o.display_id', 'o.created_at', 'o.email', 'o.customer_id', 'o.metadata', 'o.status').whereIn('o.id', part)) base.set(r.id, r)
-    const { data } = await query.graph({ entity: 'order', fields: ['id', 'total', 'discount_total', 'shipping_total', 'tax_total', 'items.variant_sku', 'items.quantity', 'items.metadata'], filters: { id: part } })
+    // promotion codes linked to the order (coupons stream; absent table / no rows → no codes)
+    const crows = await k({ op: 'order_promotion' }).join({ pr: 'promotion' }, 'pr.id', 'op.promotion_id').select('op.order_id', 'pr.code')
+      .whereIn('op.order_id', part).whereNull('op.deleted_at').catch(() => [] as any[])
+    for (const r of crows) if (r.code) promos.set(r.order_id, [...(promos.get(r.order_id) ?? []), r.code])
+    for (const r of await k({ o: 'order' }).select('o.id', 'o.display_id', 'o.created_at', 'o.updated_at', 'o.email', 'o.customer_id', 'o.metadata', 'o.status').whereIn('o.id', part)) base.set(r.id, r)
+    const { data } = await query.graph({ entity: 'order', fields: ['id', 'total', 'discount_total', 'shipping_total', 'tax_total', 'items.variant_sku', 'items.quantity', 'items.unit_price', 'items.metadata'], filters: { id: part } })
     for (const o of data) totals.set(o.id, o)
     const prows = await k({ opc: 'order_payment_collection' }).join({ p: 'payment' }, 'p.payment_collection_id', 'opc.payment_collection_id')
       .select('opc.order_id', 'p.provider_id', 'p.amount', 'p.captured_at', 'p.canceled_at').whereIn('opc.order_id', part).whereNull('opc.deleted_at').whereNull('p.deleted_at')
@@ -99,12 +104,13 @@ export async function loadOrderFacts(c: any, ids: string[]): Promise<OrderFact[]
     const t = totals.get(id) ?? {}
     const meta = b.metadata?.dr ?? {}
     out.push({
-      id, display_id: b.display_id ?? null, created_at: new Date(b.created_at), email: b.email ?? null, customer_id: b.customer_id ?? null, status: b.status ?? null,
+      id, display_id: b.display_id ?? null, created_at: new Date(b.created_at), updated_at: b.updated_at ? new Date(b.updated_at) : null, email: b.email ?? null, customer_id: b.customer_id ?? null, status: b.status ?? null,
       meta, top: b.metadata ?? {},
-      items: (t.items ?? []).map((i: any) => ({ sku: i.variant_sku ?? i.metadata?.sku ?? 'unknown', qty: Number(i.quantity ?? 0) })),
+      items: (t.items ?? []).map((i: any) => ({ sku: i.variant_sku ?? i.metadata?.sku ?? 'unknown', qty: Number(i.quantity ?? 0), bump: i.metadata?.bump ?? null, unit_minor: minor(i.unit_price) })),
       total_minor: minor(t.total), discount_minor: minor(t.discount_total), shipping_minor: minor(t.shipping_total), tax_minor: minor(t.tax_total),
       payments: pays.get(id) ?? [], refunds: (refs.get(id) ?? []).sort((a, z) => +a.created_at - +z.created_at),
       actual_fee_minor: fees.has(id) ? fees.get(id)! : null,
+      promotion_codes: promos.get(id) ?? [],
       checkout_variant: meta.funnel_id ? variants.get(`${meta.funnel_id}@${meta.funnel_version}`) ?? variants.get(meta.funnel_id) ?? null : null,
     })
   }
@@ -214,4 +220,46 @@ export async function listEvents(c: any, p: ReportingParams, names: string[], op
   if (opts.orderIds) q.whereIn('e.order_id', opts.orderIds)
   if (opts.subscriptionIds) q.whereIn('e.subscription_id', opts.subscriptionIds)
   return q.orderBy([{ column: 'e.occurred_at', order: 'asc' }, { column: 'e.id', order: 'asc' }]).limit(MAX_AGG_ORDERS)
+}
+
+/**
+ * Checkout sessions (DR carts) started in range, with what each one reached. Filters: brand / market / test on the cart's
+ * dr metadata. Step events are the warehouse-only funnel events written by src/lib/funnel-events.ts.
+ */
+export async function listCheckoutSessions(c: any, p: ReportingParams): Promise<import('./funnel').CheckoutSessionFact[]> {
+  const k = pg(c)
+  const q = k({ c: 'cart' }).leftJoin({ a: 'cart_address' }, 'a.id', 'c.shipping_address_id')
+    .select('c.id', 'c.created_at', 'c.email', 'c.metadata', 'a.address_1')
+    .whereNull('c.deleted_at').whereRaw(`c.metadata->'dr' is not null`)
+    .where('c.created_at', '>=', p.start).andWhere('c.created_at', '<', p.end)
+  if (p.brands) q.whereIn(k.raw(`coalesce(c.metadata->'dr'->>'brand', 'ritora')`), p.brands)
+  if (p.markets) q.whereIn(k.raw(`c.metadata->'dr'->>'market'`), p.markets)
+  if (!p.include_test) q.whereRaw(`not (coalesce(c.metadata->'dr'->>'test','false') = 'true' or coalesce(c.metadata->'dr'->>'controlled_test','false') = 'true')`)
+  const carts = await q.orderBy([{ column: 'c.created_at', order: 'asc' }, { column: 'c.id', order: 'asc' }]).limit(MAX_AGG_ORDERS + 1)
+  if (carts.length > MAX_AGG_ORDERS) throw new ReportingError('result_too_large', `more than ${MAX_AGG_ORDERS} checkout sessions; narrow the date range or filter by brand/market`, 413)
+  const ids = carts.map((r: any) => r.id)
+  const orderOf = new Map<string, string>(), paid = new Set<string>(), steps = new Map<string, string[]>(), submits = new Map<string, number>()
+  for (const part of chunks(ids)) {
+    for (const r of await k({ oc: 'order_cart' }).join({ o: 'order' }, 'o.id', 'oc.order_id').select('oc.cart_id', 'oc.order_id')
+      .whereIn('oc.cart_id', part).whereNull('oc.deleted_at').whereNull('o.deleted_at')) orderOf.set(r.cart_id, r.order_id)
+    for (const r of await k('cart_payment_collection').select('cart_id').whereIn('cart_id', part).whereNull('deleted_at')) paid.add(r.cart_id)
+    const evs = await k('dr_event_log').select('name', 'payload').whereNull('deleted_at')
+      .whereIn('name', ['Checkout Shipping Submitted', 'Checkout Payment Info', 'Checkout Submitted'])
+      .where('occurred_at', '>=', p.start).whereIn(k.raw(`payload->>'cart_id'`), part)
+    for (const e of evs) {
+      const cid = e.payload?.cart_id; if (!cid) continue
+      steps.set(cid, [...(steps.get(cid) ?? []), e.name])
+      if (e.name === 'Checkout Submitted') submits.set(cid, (submits.get(cid) ?? 0) + 1)
+    }
+  }
+  const variants = await funnelVariants(c)
+  return carts.map((r: any) => {
+    const dr = r.metadata?.dr ?? {}
+    return {
+      cart_id: r.id, created_at: new Date(r.created_at), meta: dr, has_email: !!r.email, has_shipping_address: !!r.address_1,
+      has_payment: paid.has(r.id) || !!dr.payment_provider, order_id: orderOf.get(r.id) ?? dr.order_id ?? null,
+      step_events: steps.get(r.id) ?? [], submit_attempts: submits.get(r.id) ?? 0,
+      funnel_checkout_variant: dr.funnel_id ? variants.get(`${dr.funnel_id}@${dr.funnel_version}`) ?? variants.get(dr.funnel_id) ?? null : null,
+    }
+  })
 }

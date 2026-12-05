@@ -2,7 +2,7 @@
 
 Box: Hetzner CPX32, Ubuntu 26.04, root. Layout: `/opt/dat-commerce/{app,env,secrets,state}`. Repo = `$DC_REPO_DIR` (default `/opt/dat-commerce/app`, read-only deploy key). Everything runs as root.
 
-Ingress: the HOST systemd service `cloudflared` (tunnel dat-commerce-staging, medusa-staging.datops.dev -> http://127.0.0.1:9000). Cloudflare Access protects `/app*` and `/admin*`. No tunnel container. `env/staging.env` has `DC_INGRESS=host-tunnel`, which adds `docker-compose.host-tunnel.yml` (server published on 127.0.0.1:9000 only). Nothing else is published.
+Ingress: the HOST systemd service `cloudflared` (tunnel dat-commerce-staging, medusa.datops.dev -> http://127.0.0.1:9000). Cloudflare Access protects `/app*` and `/admin*`. No tunnel container. `env/staging.env` has `DC_INGRESS=host-tunnel`, which adds `docker-compose.host-tunnel.yml` (server published on 127.0.0.1:9000 only). Nothing else is published.
 
 Secrets: `/opt/dat-commerce/secrets/staging.env` (KEY=value, 0600; the primary file) plus optional per-file overlay `secrets/<name>` (stripe_secret_key, stripe_webhook_secret, paypal_client_id, ...). `deploy/gen-secrets.sh` appends missing POSTGRES_PASSWORD/REDIS_PASSWORD/JWT_SECRET/COOKIE_SECRET (never overwrites) and creates `secrets/admin_password`. `deploy/render-env.sh` merges env/staging.env + secrets into `state/staging/runtime.env` each deploy. With no Stripe/PayPal keys the app uses manual_test payments; with FULFILMENT_TARGET=none paid orders are held in `dr_fulfilment_outbox` (nothing is sent to Supply).
 

@@ -93,6 +93,9 @@ export interface InitPaymentRequest {
   provider: PaymentProviderId
   idempotency_key: string
   subscription_consent?: { accepted: true; text_key: string; shown_at: string } // REQUIRED when purchase = subscription
+  /** Optional: true when the buyer used an express wallet button (Apple Pay / Google Pay / PayPal express). Reporting only
+   *  (funnel_daily checkout_type=express); never changes price, consent or routing. */
+  express?: boolean
 }
 export interface InitPaymentResponse {
   provider: PaymentProviderId

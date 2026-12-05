@@ -18,12 +18,13 @@ export interface OrderFact {
   id: string
   display_id: number | null
   created_at: Date
+  updated_at?: Date | null
   email: string | null
   customer_id: string | null
   status?: string | null
   meta: Record<string, any>      // metadata.dr
   top: Record<string, any>       // metadata (top-level test flags)
-  items: { sku: string; qty: number }[]
+  items: { sku: string; qty: number; bump?: string | null; unit_minor?: number }[]
   total_minor: number            // Medusa order total
   discount_minor: number
   shipping_minor: number
@@ -33,6 +34,8 @@ export interface OrderFact {
   checkout_variant?: string | null
   /** Provider-reported fee for this order's charge(s) from dr_payment_ledger; null = unknown → modelled fee from the cost config. */
   actual_fee_minor?: number | null
+  /** Promotion codes applied to the order (Medusa order_promotion link), when the promotions stream records them. */
+  promotion_codes?: string[]
 }
 
 export const dec = (minor: number | null | undefined) => (minor === null || minor === undefined ? null : Math.round(minor) / 100)
@@ -60,7 +63,17 @@ export function purchaseType(f: OrderFact): 'subscription' | 'one_time' {
 export const grossOf = (f: OrderFact) => (Number.isFinite(Number(f.meta?.total_minor)) && f.meta?.total_minor !== null && f.meta?.total_minor !== undefined ? Math.round(Number(f.meta.total_minor)) : f.total_minor)
 export const refundedOf = (f: OrderFact) => f.refunds.reduce((n, r) => n + r.amount_minor, 0)
 /** Renewal save-offer discounts are recorded on the order (dr.discount_minor); checkout promotions come from Medusa. */
-export const discountOf = (f: OrderFact) => Number(f.meta?.discount_minor ?? 0) || f.discount_minor
+export const discountOf = (f: OrderFact) => Number(f.meta?.discount_minor ?? 0) || Number(f.meta?.promotion?.discount_minor ?? 0) || f.discount_minor
+/**
+ * Discount code of the order, tolerant of where the coupons stream records it: dr.discount_code / dr.promotion.code /
+ * dr.promo_code on the order snapshot, else the Medusa promotion codes linked to the order. null when none.
+ */
+export function discountCodeOf(f: Pick<OrderFact, 'meta' | 'promotion_codes'>): string | null {
+  const m = f.meta ?? {}
+  const c = m.discount_code ?? m.promotion?.code ?? m.promo_code ?? (Array.isArray(m.promotions) ? m.promotions.map((x: any) => x?.code).filter(Boolean).join(',') : null)
+  if (c) return String(c)
+  return f.promotion_codes?.length ? [...new Set(f.promotion_codes)].join(',') : null
+}
 export const providerOf = (f: OrderFact) => f.meta?.payment_provider ?? (f.payments[0]?.provider_id ? providerFromId(f.payments[0].provider_id) : null)
 export const providerFromId = (id: string) => id.replace(/^pp_/, '').split('_')[0]
 /** What the provider actually charged: captured Medusa payments (checkout), else the off-session charge recorded on the order. */
@@ -94,6 +107,7 @@ export function orderRow(f: OrderFact, o: RowOpts = {}) {
     order_id: f.id,
     display_id: m.display_id ?? (f.display_id !== null ? String(f.display_id) : null),
     created_at: iso(f.created_at),
+    updated_at: iso(f.updated_at ?? null),
     date: day(f.created_at),
     brand: brandOf(f),
     market: m.market ?? null,
@@ -117,7 +131,7 @@ export function orderRow(f: OrderFact, o: RowOpts = {}) {
     units: f.items.reduce((n, i) => n + i.qty, 0),
     currency: 'EUR',
     gross_minor: gross, gross: dec(gross),
-    discount_minor: discountOf(f), discount: dec(discountOf(f)),
+    discount_minor: discountOf(f), discount: dec(discountOf(f)), discount_code: discountCodeOf(f),
     shipping_minor: f.shipping_minor, shipping: dec(f.shipping_minor),
     vat_minor: f.tax_minor,
     refunded_minor: refunded, refunded: dec(refunded),
@@ -187,6 +201,7 @@ export function costFor(f: OrderFact, configs: CostConfigRecord[]): (OrderCost &
   if (f.actual_fee_minor !== null && f.actual_fee_minor !== undefined) {
     c.total_cost_minor += f.actual_fee_minor - c.payment_fee_minor
     c.payment_fee_minor = f.actual_fee_minor
+    c.estimate_items = c.estimate_items.filter(k => !k.startsWith('payment_fee:'))
     return { ...c, fee_source: 'provider' as const, cost_source: cfg.source }
   }
   return { ...c, fee_source: 'model' as const, cost_source: cfg.source }
@@ -197,10 +212,10 @@ export function costRow(f: OrderFact, configs: CostConfigRecord[]) {
   const gross = grossOf(f), refunded = refundedOf(f)
   const netExVat = netExVatOf(f)
   return {
-    order_id: f.id, date: day(f.created_at), created_at: iso(f.created_at), brand: brandOf(f), market: f.meta?.market ?? null,
+    order_id: f.id, date: day(f.created_at), created_at: iso(f.created_at), updated_at: iso(f.updated_at ?? null), brand: brandOf(f), market: f.meta?.market ?? null,
     offer_id: f.meta?.offer?.offer_id ?? null, funnel_id: f.meta?.funnel_id ?? null, provider: providerOf(f),
     is_renewal: isRenewal(f), is_post_purchase: isPostPurchase(f), units: f.items.reduce((n, i) => n + i.qty, 0), currency: 'EUR',
-    gross_minor: gross, refunded_minor: refunded, vat_minor: f.tax_minor, net_ex_vat_minor: netExVat,
+    gross_minor: gross, discount_minor: discountOf(f), discount_code: discountCodeOf(f), refunded_minor: refunded, vat_minor: f.tax_minor, net_ex_vat_minor: netExVat,
     cogs_minor: c?.cogs_minor ?? null, cogs: dec(c?.cogs_minor),
     packaging_minor: c?.packaging_minor ?? null, fulfilment_minor: c?.fulfilment_minor ?? null, fulfilment: dec((c?.fulfilment_minor ?? 0) + (c?.packaging_minor ?? 0)),
     shipping_cost_minor: c?.shipping_cost_minor ?? null, shipping_cost: dec(c?.shipping_cost_minor),
@@ -209,6 +224,7 @@ export function costRow(f: OrderFact, configs: CostConfigRecord[]) {
     contribution_minor: c ? netExVat - c.total_cost_minor : null, contribution: c ? dec(netExVat - c.total_cost_minor) : null,
     cogs_complete: c?.cogs_complete ?? false, missing_cogs_skus: c?.missing_cogs_skus.join(',') || null,
     cost_version: c?.cost_version ?? null, cost_placeholder: c?.cost_placeholder ?? true, cost_source: c?.cost_source ?? 'no cost config',
+    cost_all_confirmed: c ? c.estimate_items.length === 0 && c.cogs_complete : false, cost_estimate_items: c ? c.estimate_items.join(',') || null : 'no cost config',
     is_test: isTestOrder(f),
   }
 }
@@ -256,7 +272,7 @@ export function customerRows(facts: OrderFact[], subs: any[], configs: CostConfi
     const gross = all.reduce((n, f) => n + grossOf(f), 0)
     const refunded = all.reduce((n, f) => n + refundedOf(f), 0)
     let contribution = 0, costsComplete = true
-    for (const f of all) { const c = costFor(f, configs); if (!c) { costsComplete = false; continue } contribution += netExVatOf(f) - c.total_cost_minor; if (c.cost_placeholder) costsComplete = false }
+    for (const f of all) { const c = costFor(f, configs); if (!c) { costsComplete = false; continue } contribution += netExVatOf(f) - c.total_cost_minor; if (c.estimate_items.length || !c.cogs_complete) costsComplete = false }
     const ss = subsBy.get(key) ?? []
     const active = ss.filter(s => ['active', 'paused', 'past_due'].includes(s.status))
     const t = touchOf(first.meta?.attribution)
@@ -285,7 +301,7 @@ export function customerRows(facts: OrderFact[], subs: any[], configs: CostConfi
 const emptyDaily = () => ({
   orders: 0, acquisition_orders: 0, new_customers: 0, new_subscriptions: 0, one_time_orders: 0, renewals: 0, upsell_orders: 0, units: 0,
   gross_minor: 0, discount_minor: 0, shipping_minor: 0, vat_minor: 0, refunds_minor: 0, refunded_orders: 0, net_ex_vat_minor: 0,
-  cogs_minor: 0, fulfilment_minor: 0, shipping_cost_minor: 0, payment_fee_minor: 0, total_cost_minor: 0, placeholder_cost_orders: 0,
+  cogs_minor: 0, fulfilment_minor: 0, shipping_cost_minor: 0, payment_fee_minor: 0, total_cost_minor: 0, placeholder_cost_orders: 0, estimate_cost_orders: 0,
 })
 
 /**
@@ -312,7 +328,7 @@ export function dailySummaryRows(ordersInRange: OrderFact[], refundsInRange: { r
     b.gross_minor += gross; b.discount_minor += discountOf(f); b.shipping_minor += f.shipping_minor; b.vat_minor += f.tax_minor
     b.net_ex_vat_minor += gross - f.tax_minor
     const c = costFor(f, configs)
-    if (c) { b.cogs_minor += c.cogs_minor; b.fulfilment_minor += c.packaging_minor + c.fulfilment_minor; b.shipping_cost_minor += c.shipping_cost_minor; b.payment_fee_minor += c.payment_fee_minor; b.total_cost_minor += c.total_cost_minor; if (c.cost_placeholder) b.placeholder_cost_orders++ }
+    if (c) { b.cogs_minor += c.cogs_minor; b.fulfilment_minor += c.packaging_minor + c.fulfilment_minor; b.shipping_cost_minor += c.shipping_cost_minor; b.payment_fee_minor += c.payment_fee_minor; b.total_cost_minor += c.total_cost_minor; if (c.cost_placeholder) b.placeholder_cost_orders++; if (c.estimate_items.length || !c.cogs_complete) b.estimate_cost_orders++ }
   }
   for (const { refund, order } of refundsInRange) {
     const b = bucket(day(refund.created_at), order)
@@ -338,7 +354,7 @@ export function dailySummaryRows(ordersInRange: OrderFact[], refundsInRange: { r
     payment_fee_minor: m.payment_fee_minor, payment_fee: dec(m.payment_fee_minor),
     total_cost_minor: m.total_cost_minor, total_cost: dec(m.total_cost_minor),
     contribution_minor: m.net_ex_vat_minor - m.total_cost_minor, contribution: dec(m.net_ex_vat_minor - m.total_cost_minor),
-    placeholder_cost_orders: m.placeholder_cost_orders,
+    placeholder_cost_orders: m.placeholder_cost_orders, estimate_cost_orders: m.estimate_cost_orders,
   })).sort((a, b) => a.date.localeCompare(b.date) || JSON.stringify([a.brand, a.market, a.funnel_id, a.offer_id]).localeCompare(JSON.stringify([b.brand, b.market, b.funnel_id, b.offer_id])))
 }
 

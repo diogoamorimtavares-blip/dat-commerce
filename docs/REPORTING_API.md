@@ -5,12 +5,14 @@ Read-only, brand-agnostic commerce data for marketing-reporting tools. The first
 Klaviyo connectors. Success measure: collected gross profit and qualified demand become visible per ad, funnel and offer,
 so spend can follow contribution rather than platform-reported ROAS.
 
-- **Host:** `https://medusa-staging.datops.dev`. The `/reporting` path is NOT behind Cloudflare Access; `/app*` and
+- **Host:** `https://medusa.datops.dev` (permanent production hostname; base URL `https://medusa.datops.dev/reporting/v1`). The `/reporting` path is NOT behind Cloudflare Access; `/app*` and
   `/admin*` are, so a SaaS cannot reach admin routes. The API has its own authentication.
 - **Source of truth:** the Medusa Postgres (orders, payments, refunds, `dr_subscription`, `dr_event_log`). Reportslayer is
   a consumer, not a source of truth. Nothing flows back.
 - **Code:** `src/lib/reporting/*` (logic), `src/api/reporting/v1/*` (routes), `src/modules/dr_reporting` (keys, audit log,
-  cost config), `scripts/reporting-keys.ts` (CLI), `src/api/admin/reporting/*` (admin).
+  cost config), `scripts/reporting-keys.ts` (CLI), `scripts/reporting-costs.ts` (sourced cost table), `src/api/admin/reporting/*` (admin).
+- **Sync verification:** `docs/REPORTSLAYER.md` (every endpoint → dashboard metric, incremental sync params) and
+  `scripts/reporting-smoke.sh` (every endpoint 200 + expected shape).
 
 ## 1. What Reportslayer expects (research, 2026-12-05)
 
@@ -95,7 +97,7 @@ the source in Reportslayer, then revoke the old key.
 | `cursor` / `page` | pagination (one or the other). |
 | `format=csv` | CSV instead of JSON (spreadsheet formula injection is guarded). |
 | `envelope=0` | bare JSON array; pagination in the `Link`, `X-Next-Cursor`, `X-Has-More`, `X-Total-Count` headers. |
-| `date_field=updated_at` | (orders, subscriptions) filter on last change instead of creation, for incremental sync. |
+| `date_field=updated_at` | (orders, costs, subscriptions) filter on last change instead of creation, for incremental sync. |
 | `outcome` | (renewals) `succeeded,failed,recovered,cancelled_dunning`. |
 
 Money: **EUR minor units** (`*_minor`, integer cents, the source of truth) **plus a decimal twin** (`gross` = 49.99). Order
@@ -108,10 +110,10 @@ amounts are VAT-inclusive charges; `vat_minor` / `net_ex_vat` give the VAT split
 ### `/reporting/v1/orders`: one row per order
 Primary key `order_id`; date column `date` (order date, UTC).
 
-`order_id, display_id, created_at, date, brand, market, customer_id, email_sha256, [email], is_new_customer, offer_id,
+`order_id, display_id, created_at, updated_at, date, brand, market, customer_id, email_sha256, [email], is_new_customer, offer_id,
 offer_version, tier_id, purchase_type (subscription|one_time), funnel_id, funnel_version, checkout_variant, experiment_arm,
 is_renewal, renewal_index, subscription_id, is_post_purchase, parent_order_id, units, currency, gross_minor, gross,
-discount_minor, discount, shipping_minor, shipping, vat_minor, refunded_minor, refunded, net_minor, net, provider,
+discount_minor, discount, discount_code, shipping_minor, shipping, vat_minor, refunded_minor, refunded, net_minor, net, provider,
 provider_reference, seller_entity, is_test, utm_source, utm_medium, utm_campaign, utm_content, utm_term, fbclid, gclid,
 has_fbc, has_fbp, ad_id, adset_id, campaign_id, creative_id, landing_path, referrer, first_touch_utm_source,
 first_touch_utm_campaign, attribution_id`
@@ -130,6 +132,10 @@ first_touch_utm_campaign, attribution_id`
   touch**. `fbc` / `fbp` are reported as presence flags only. Client IP and user agent are stored for Meta CAPI but never
   returned.
 - Renewals inherit the subscription's attribution, so renewal revenue is attributable to the acquiring ad.
+- `discount_code`: the coupon / promotion code of the order, tolerant of where the promotions stream records it
+  (`dr.discount_code`, `dr.promotion.code`, `dr.promo_code` on the order snapshot, else the Medusa promotions linked to the
+  order); `null` when none. `discount_minor` is Medusa's order `discount_total` unless the snapshot records `dr.discount_minor`
+  / `dr.promotion.discount_minor`.
 - A renewal's save-offer discount shows in `discount` only when the order records `dr.discount_minor`; today the renewal is
   charged and recorded at the discounted price, so `gross` is correct and `discount` reads 0.
 
@@ -138,7 +144,8 @@ Primary key `subscription_id`; date column `created_date` (or `updated_at` with 
 `status, created_at, cohort_month, cancelled_at, cancel_reason, is_paused, paused_at, paused_until, plan
 (offer@version:tier), offer_id, offer_version, tier_id, quantity, items, cadence_days, next_charge_at, renewal_price,
 shipping, next_discount_percent, renewals_count, failed_attempts, first_failed_at, is_past_due, orders_count, total_paid,
-refunded, net_paid, origin_order_id, funnel_id, checkout_variant, experiment_arm, provider, seller_entity, utm_source,
+refunded, net_paid, origin_order_id, funnel_id, checkout_variant, discount_code (first order's code), renewal_discount_code
+(code applied to renewals, when the promotion opts in), experiment_arm, provider, seller_entity, utm_source,
 utm_campaign, utm_content, ad_id, creative_id, is_test, updated_at` (+ `customer_id`, `email_sha256`).
 `total_paid` = the first order + every renewal of that subscription (upsells are not subscription revenue).
 
@@ -177,17 +184,55 @@ post-purchase list on the funnel or offer), and *declined* = offered and not acc
 `REPORTING_UPSELL_WINDOW_MINUTES` (60).
 
 ### `/reporting/v1/costs` and `/reporting/v1/costs/config`
-`/costs`, per order: `cogs, packaging_minor, fulfilment (packaging + pick & pack), shipping_cost, payment_fee,
-payment_fee_source (provider|model), total_cost, net_ex_vat, contribution, cogs_complete, missing_cogs_skus,
-cost_version, cost_placeholder, cost_source`. `meta.cost_configs` names the config versions used.
-`/costs/config`: the cost table itself, one row per (version, component, key) with `placeholder` and `source`.
+`/costs`, per order: `gross, discount_minor, discount_code, cogs, packaging_minor, fulfilment (packaging + pick & pack),
+shipping_cost, payment_fee, payment_fee_source (provider|model), total_cost, net_ex_vat, contribution, cogs_complete,
+missing_cogs_skus, cost_version, cost_placeholder, cost_source, cost_all_confirmed, cost_estimate_items`.
+`cost_estimate_items` lists the cost items that priced this order and are still **estimates** (`<component>:<key>`, e.g.
+`shipping_cost_by_units:default`); `cost_all_confirmed=true` only when none did. A provider-reported fee from the payments
+ledger is never an estimate. `meta.cost_configs` names the config versions used, each with its `estimate_items`.
+`/costs/config`: the cost table itself, one row per (version, component, key) with `placeholder` and `source` (version
+level) and **per-item provenance**: `item_status (confirmed|estimate), is_estimate, item_basis (owner_stated | invoice |
+contract | measured | published_rate | assumption | system), item_source, item_as_of, item_url, item_note`.
 
 ### `/reporting/v1/daily_summary`
 `date × brand × market × funnel_id × offer_id` → `orders, acquisition_orders, new_customers, new_subscriptions,
 one_time_orders, renewals, upsell_orders, units, refunded_orders, gross, discount, shipping, vat, refunds, net, net_ex_vat,
-cogs, fulfilment, shipping_cost, payment_fee, total_cost, contribution, placeholder_cost_orders`.
+cogs, fulfilment, shipping_cost, payment_fee, total_cost, contribution, placeholder_cost_orders, estimate_cost_orders`
+(`estimate_cost_orders` = orders priced with at least one estimated cost item: flag contribution while it is > 0).
 Order metrics land on the order date; refunds on the **refund date** (cash view). So for the same range and filters:
 `Σ daily.gross = Σ orders.gross`, `Σ daily.refunds = Σ refunds.amount`, `Σ daily.net = Σ gross − Σ refunds`.
+
+### `/reporting/v1/funnel_daily`
+Checkout funnel. Grain: `date × brand × market × funnel_id × funnel_version × checkout_type × checkout_variant × offer_id ×
+tier_id × purchase_mode × utm_source × utm_campaign` (no single primary key: use the dimension tuple; date column `date`).
+A **session** is one DR checkout session (a Medusa cart with `metadata.dr`, created by `POST /store/dr/checkout/sessions`);
+every metric lands on the day the session **started** (UTC), so a row is a cohort.
+
+| Column | Source |
+|---|---|
+| `sessions` = `checkout_started` | the cart exists (also the `Checkout Started` lifecycle event) |
+| `contact_submitted` | cart email set |
+| `shipping_submitted` | cart shipping address, or a `Checkout Shipping Submitted` step event (quote/shipping step) |
+| `payment_info_submitted` | payment collection / provider on the cart, or a `Checkout Payment Info` step event |
+| `submit_attempted`, `submit_attempts` | sessions with ≥ 1 / total `Checkout Submitted` step events (one per complete call), or an order |
+| `orders`, `units`, `order_value_minor`, `aov_minor` | the order completed from the cart (`order_cart`), charged gross (VAT-incl., after discounts, incl. shipping) |
+| `discount_minor`, `orders_with_discount` | the order's discount |
+| `orders_with_bump`, `bump_value_minor`, `bump_take_rate` | order lines flagged `bump` (order bump) ÷ orders |
+| `pp_offered`, `pp_accepted`, `pp_declined`, `pp_accepted_value_minor`, `pp_take_rate` | post-purchase outcome per order, same rules as `/upsells` (accepted ÷ offered) |
+| `total_value_minor` | order value + accepted post-purchase value |
+| `subscriptions_started`, `subscription_share` | subscription orders ÷ orders |
+| `shipping_rate`, `payment_info_rate`, `submit_rate`, `conversion_rate`, `submit_to_order_rate` | step ÷ sessions (last: orders ÷ submit_attempted); `null` when the denominator is 0 |
+
+- `checkout_type`: `express` (payment initialised from an express wallet button: `InitPaymentRequest.express=true`, or an
+  "express" checkout variant), else `funnel` (session has a `funnel_id`), else `standard`. `checkout_variant`: the
+  experiment's `checkout_version`, else the funnel version's `checkout_variant`, else `standard@1`.
+- `purchase_mode` = `one_time|subscription`, `tier_id`, `offer_id` = the session's final selection.
+- The three step events are **warehouse-only** rows in `dr_event_log` (`src/lib/funnel-events.ts`), written by the checkout
+  routes (address PATCH, payment init, complete). They are never on the `dr.lifecycle` bus, so they never reach Klaviyo,
+  Meta CAPI or fulfilment. Sessions from before this release still count through the cart state; only `submit_attempts` of
+  an abandoned pre-release session is unknown (0).
+- **Not recorded server-side:** landing-page / product views (browser-pixel data). `sessions` are checkout sessions.
+- Test sessions (`dr.test` / `dr.controlled_test` on the cart) are excluded unless `include_test=1`.
 
 ### Reconciliation (proved by tests)
 Two test files assert the rules below: `src/lib/reporting/__tests__/reporting.unit.spec.ts` and
@@ -202,45 +247,42 @@ refund, an event refund, a dunning failure and a test order through the HTTP API
 - Test orders are excluded unless `include_test=1`.
 - Cursor and page walks return exactly the full list.
 
-## 5. Costs: placeholders the owner must replace
+## 5. Costs: sourced figures, estimates and what the owner must supply
 
-There is **no real per-SKU cost for Ritora** yet. Checked 2026-12-05:
+The full cost table with sources, statuses and the owner's to-do list is in **`docs/REPORTSLAYER.md` §4**. Summary:
+COGS €2.00 / pouch is owner-stated (`confirmed`, basis `owner_stated`); payment fees are the providers' published
+standard EEA rates (`estimate`, basis `published_rate`, verify against your contract); packaging, pick & pack and carrier
+costs are still assumptions (`estimate`). Each item carries `source`, `as_of` and `status` in `data.provenance`.
 
-- DS-OS Supabase (`aovgokbqlhuzkwoeppiu`) has `pim_skus`, `sku_cost_snapshots`, `supplier_cost_basis` and
-  `finance_inventory_cost_layers`, but **no Ritora / `RIT-` SKU rows**. The only `channel_sku_map` matches are TuttiBear's
-  "Sleep Ritual".
-- datgummyos has Ritora only as a planned brand-registry row (OPS-213).
+New brands get a v1 seeded automatically: Ritora gets the sourced table (`SOURCED_COSTS`), any other brand the
+placeholder table. A deployment whose Ritora v1 was seeded with the older placeholder values gets the sourced table as the
+next version with:
 
-So `dr_cost_config` v1 (brand `ritora`, effective 2026-01-01) is seeded automatically with **PLACEHOLDER** values
-(`placeholder=true`, source "PLACEHOLDER …"), mirroring `analytics/000_schema.sql`:
+```bash
+docker compose -p dc-staging exec server npx medusa exec ./scripts/reporting-costs.js            # dry run: prints the plan
+docker compose -p dc-staging exec server npx medusa exec ./scripts/reporting-costs.js --apply    # writes the next version
+```
 
-| Component | Placeholder | Owner to supply |
-|---|---|---|
-| COGS `RIT-RELAX-POUCH-30` | €2.00 / pouch (`200`) | landed cost per pouch (Finance / Supply) |
-| COGS `RIT-METAB-POUCH-30` | €2.00 / pouch (`200`) | landed cost per pouch |
-| default COGS (unknown SKU) | €2.00 | or `null` to flag missing |
-| packaging per order | €0.60 | mailer + insert |
-| fulfilment (pick & pack) per order | €1.80 | Portugal warehouse handling |
-| carrier cost by pouches (ES / FR) | 1: €3.60, 2: €3.70, 3: €3.80, 4: €3.90, 5–9: €4.00, 10+: €4.40 | carrier contract per market |
-| Stripe fee | 1.5% + €0.25 | actual blended rate (the payments ledger supplies real fees once live) |
-| PayPal fee | 3.49% + €0.35 | actual rate |
-| Airwallex fee | 2.25% + €0.27 | actual rate |
-| default fee | 2.25% + €0.27 | — |
-
-Replace them with a new version. Versions are never edited in place; older orders keep the version effective at their date:
+It is effective from 2026-01-01 (it reprices the history the placeholder priced) and refuses to run over an
+owner-authored version. Owner actuals are saved as the next version, never edited in place; send `data.provenance` with
+them so dashboards stop flagging those items:
 
 ```bash
 # through Cloudflare Access + an admin session / secret API key
-curl -X POST https://medusa-staging.datops.dev/admin/reporting/costs -H 'Content-Type: application/json' -H "Authorization: Bearer $ADMIN_TOKEN" -d '{
-  "brand": "ritora", "effective_from": "2026-12-01", "source": "Finance landed cost 2026-12; carrier contract; Stripe invoice",
+curl -X POST https://medusa.datops.dev/admin/reporting/costs -H 'Content-Type: application/json' -H "Authorization: Bearer $ADMIN_TOKEN" -d '{
+  "brand": "ritora", "effective_from": "2026-12-01", "source": "3PL contract 2026-12; carrier contract; Finance landed cost",
   "data": { "currency": "EUR", "sku_cogs_minor": { "RIT-RELAX-POUCH-30": 0, "RIT-METAB-POUCH-30": 0 }, "default_cogs_minor": null,
     "packaging_minor_per_order": { "default": 0 }, "fulfilment_minor_per_order": { "default": 0 },
-    "shipping_cost_minor": { "es": { "1": 0 }, "fr": { "1": 0 }, "default": { "1": 0 } },
-    "payment_fees": { "stripe": { "pct": 0.015, "fixed_minor": 25 }, "paypal": { "pct": 0.0349, "fixed_minor": 35 }, "default": { "pct": 0.0225, "fixed_minor": 27 } } } }'
+    "shipping_cost_minor": { "es": { "1": 0 }, "fr": { "1": 0 } },
+    "payment_fees": { "stripe": { "pct": 0.015, "fixed_minor": 25 }, "paypal": { "pct": 0.029, "fixed_minor": 35 }, "default": { "pct": 0.015, "fixed_minor": 25 } },
+    "provenance": {
+      "fulfilment_per_order:*": { "status": "confirmed", "basis": "contract", "as_of": "2026-12-01", "source": "3PL contract, pick & pack per order" } } } }'
 ```
 
-When the payments stream's `dr_payment_ledger` is live, the provider-reported fee per order replaces the modelled fee
-automatically (`payment_fee_source=provider`).
+The config-level `placeholder` flag is computed from the provenance (true while any item is an estimate).
+
+When the payments stream's `dr_payment_ledger` holds a charge, the provider-reported fee per order replaces the modelled fee
+automatically (`payment_fee_source=provider`, not an estimate).
 
 Contribution = revenue kept after refunds, **excluding VAT**, minus costs (VAT is not revenue; Medusa stores the VAT
 component per order). `analytics/` currently ignores VAT (`vat_rate = 0`), so its contribution reads higher than this API's
@@ -252,14 +294,15 @@ until that setting changes.
 2. In Reportslayer: **Sources → add a custom API source**, and enter the credential there: header `Authorization`, value
    `Bearer dcr_…`. If the form only offers an API-key field, use header `X-API-Key`.
 3. Ask the Reportslayer assistant (Claude / ChatGPT) to configure the tables from this document, for example:
-   > Connect a custom API source "Ritora Medusa", base URL `https://medusa-staging.datops.dev/reporting/v1`, using the
+   > Connect a custom API source "Ritora Medusa", base URL `https://medusa.datops.dev/reporting/v1`, using the
    > credential saved on the Sources page. Records are in `data`; follow `pagination.next_cursor` with `?cursor=` until
    > `pagination.has_more` is false; use `limit=1000`. Use a date-windowed history sync from 2026-12-01 with
    > `start_date` / `end_date` (YYYY-MM-DD, inclusive) and re-read the last 35 days on each sync. Create tables:
    > `orders` (key `order_id`, date `date`), `daily_summary` (date `date`), `refunds` (key `refund_id`, date `date`),
    > `subscriptions` (key `subscription_id`, date `created_date`, incremental with `date_field=updated_at`),
    > `renewals` (key `event_id`, date `date`), `customers` (key `customer_id`, date `first_order_date`),
-   > `upsells` (key `parent_order_id`, date `date`), `costs` (key `order_id`, date `date`). Columns ending `_minor` are
+   > `upsells` (key `parent_order_id`, date `date`), `costs` (key `order_id`, date `date`), `funnel_daily` (date `date`,
+   > no single key: full refresh of the window), `costs_config` (path `costs/config`, full sync). Columns ending `_minor` are
    > integer cents; prefer the decimal twins as currency metrics.
 4. **Sync every 1–2 h** (the default is 6 h). Re-reading the recent window picks up refunds, renewals and late upsells; a
    35-day window covers a monthly renewal plus its refund period.
@@ -275,8 +318,8 @@ Examples:
 
 ```bash
 curl -s -H "Authorization: Bearer $DCR_KEY" \
-  'https://medusa-staging.datops.dev/reporting/v1/orders?start_date=2026-12-01&end_date=2026-12-07&brand=ritora&limit=500' | jq '.data[0], .pagination'
-curl -s -H "X-API-Key: $DCR_KEY" 'https://medusa-staging.datops.dev/reporting/v1/daily_summary?start_date=2026-12-01&end_date=2026-12-31&format=csv'
+  'https://medusa.datops.dev/reporting/v1/orders?start_date=2026-12-01&end_date=2026-12-07&brand=ritora&limit=500' | jq '.data[0], .pagination'
+curl -s -H "X-API-Key: $DCR_KEY" 'https://medusa.datops.dev/reporting/v1/daily_summary?start_date=2026-12-01&end_date=2026-12-31&format=csv'
 ```
 
 ## 7. Recommended Reportslayer metrics and dashboards
