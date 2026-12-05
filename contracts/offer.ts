@@ -32,7 +32,9 @@ export interface RenewalTerms {
   price_minor: number            // each renewal
   shipping_minor: number
   cadence_days: number           // MUST cover consumption: sum(qty × servings_days) unless multi_user
-  multi_user?: boolean           // explicit opt-in to bill faster than one person consumes
+  /** Explicit OWNER override: renew faster than one person consumes (Ritora 2026-12-05: 3 and 5 pouches every month).
+   *  The UI MUST then state the renewal quantity + monthly amount at every pay button. */
+  multi_user?: boolean
 }
 
 export interface OfferTier {

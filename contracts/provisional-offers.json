@@ -1,8 +1,8 @@
 {
- "_note": "PROVISIONAL — central offer config seeded into Medusa. Growth stream reprices via PR; bump version on any change. Prices EUR minor units, VAT-inclusive. Cadence = supply. v2 (growth economics 2026-12-05): prices raised so first-order contribution covers a EUR 25-35 order CAC; see docs/ritora-relaunch-2026-12/economics.",
+ "_note": "PROVISIONAL v3 \u2014 OWNER DECISION 2026-12-05: ladder Buy 1 / Buy 2 Get 1 free / Buy 3 Get 2 free; every tier renews MONTHLY (30 days) with the SAME quantity (1/3/5) \u2014 explicit owner override of the cadence guard (renewal.multi_user=true); the renewal quantity and monthly amount must be stated at every pay button. Prices EUR minor units; VAT ignored for now (owner). First-order/renewal from the 2026-11 plan (32.99\u219237.99 / 49.99\u219269.99 / 67.99\u219299.99); one-time prices provisional.",
  "offers": [
   {
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "brand": "ritora",
    "markets": [
@@ -26,8 +26,8 @@
    ],
    "tiers": [
     {
-     "tier_id": "1m",
-     "label_key": "tier.1m",
+     "tier_id": "1x",
+     "label_key": "tier.buy1",
      "is_default": false,
      "supply_days": 30,
      "subscription": {
@@ -38,8 +38,8 @@
          "qty": 1
         }
        ],
-       "price_minor": 2490,
-       "compare_at_minor": 3190,
+       "price_minor": 3299,
+       "compare_at_minor": 3999,
        "shipping_minor": 0
       },
       "renewal": {
@@ -49,9 +49,10 @@
          "qty": 1
         }
        ],
-       "price_minor": 2990,
+       "price_minor": 3799,
        "shipping_minor": 0,
-       "cadence_days": 30
+       "cadence_days": 30,
+       "multi_user": false
       }
      },
      "one_time": {
@@ -61,13 +62,13 @@
         "qty": 1
        }
       ],
-      "price_minor": 3190,
+      "price_minor": 3999,
       "shipping_minor": 390
      }
     },
     {
-     "tier_id": "3m",
-     "label_key": "tier.3m",
+     "tier_id": "2+1",
+     "label_key": "tier.buy2get1",
      "is_default": true,
      "supply_days": 90,
      "subscription": {
@@ -78,8 +79,8 @@
          "qty": 3
         }
        ],
-       "price_minor": 5990,
-       "compare_at_minor": 8490,
+       "price_minor": 4999,
+       "compare_at_minor": 7499,
        "shipping_minor": 0
       },
       "renewal": {
@@ -89,9 +90,10 @@
          "qty": 3
         }
        ],
-       "price_minor": 6990,
+       "price_minor": 6999,
        "shipping_minor": 0,
-       "cadence_days": 90
+       "cadence_days": 30,
+       "multi_user": true
       }
      },
      "one_time": {
@@ -101,13 +103,13 @@
         "qty": 3
        }
       ],
-      "price_minor": 8490,
+      "price_minor": 7499,
       "shipping_minor": 0
      }
     },
     {
-     "tier_id": "5m",
-     "label_key": "tier.5m",
+     "tier_id": "3+2",
+     "label_key": "tier.buy3get2",
      "is_default": false,
      "supply_days": 150,
      "subscription": {
@@ -118,8 +120,8 @@
          "qty": 5
         }
        ],
-       "price_minor": 8990,
-       "compare_at_minor": 12990,
+       "price_minor": 6799,
+       "compare_at_minor": 10999,
        "shipping_minor": 0
       },
       "renewal": {
@@ -129,9 +131,10 @@
          "qty": 5
         }
        ],
-       "price_minor": 10990,
+       "price_minor": 9999,
        "shipping_minor": 0,
-       "cadence_days": 150
+       "cadence_days": 30,
+       "multi_user": true
       }
      },
      "one_time": {
@@ -141,7 +144,7 @@
         "qty": 5
        }
       ],
-      "price_minor": 12990,
+      "price_minor": 10999,
       "shipping_minor": 0
      }
     }
@@ -151,7 +154,7 @@
    ]
   },
   {
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "brand": "ritora",
    "markets": [
@@ -175,8 +178,8 @@
    ],
    "tiers": [
     {
-     "tier_id": "1m",
-     "label_key": "tier.1m",
+     "tier_id": "1x",
+     "label_key": "tier.buy1",
      "is_default": false,
      "supply_days": 30,
      "subscription": {
@@ -187,8 +190,8 @@
          "qty": 1
         }
        ],
-       "price_minor": 2490,
-       "compare_at_minor": 3190,
+       "price_minor": 3299,
+       "compare_at_minor": 3999,
        "shipping_minor": 0
       },
       "renewal": {
@@ -198,9 +201,10 @@
          "qty": 1
         }
        ],
-       "price_minor": 2990,
+       "price_minor": 3799,
        "shipping_minor": 0,
-       "cadence_days": 30
+       "cadence_days": 30,
+       "multi_user": false
       }
      },
      "one_time": {
@@ -210,13 +214,13 @@
         "qty": 1
        }
       ],
-      "price_minor": 3190,
+      "price_minor": 3999,
       "shipping_minor": 390
      }
     },
     {
-     "tier_id": "3m",
-     "label_key": "tier.3m",
+     "tier_id": "2+1",
+     "label_key": "tier.buy2get1",
      "is_default": true,
      "supply_days": 90,
      "subscription": {
@@ -227,8 +231,8 @@
          "qty": 3
         }
        ],
-       "price_minor": 5990,
-       "compare_at_minor": 8490,
+       "price_minor": 4999,
+       "compare_at_minor": 7499,
        "shipping_minor": 0
       },
       "renewal": {
@@ -238,9 +242,10 @@
          "qty": 3
         }
        ],
-       "price_minor": 6990,
+       "price_minor": 6999,
        "shipping_minor": 0,
-       "cadence_days": 90
+       "cadence_days": 30,
+       "multi_user": true
       }
      },
      "one_time": {
@@ -250,13 +255,13 @@
         "qty": 3
        }
       ],
-      "price_minor": 8490,
+      "price_minor": 7499,
       "shipping_minor": 0
      }
     },
     {
-     "tier_id": "5m",
-     "label_key": "tier.5m",
+     "tier_id": "3+2",
+     "label_key": "tier.buy3get2",
      "is_default": false,
      "supply_days": 150,
      "subscription": {
@@ -267,8 +272,8 @@
          "qty": 5
         }
        ],
-       "price_minor": 8990,
-       "compare_at_minor": 12990,
+       "price_minor": 6799,
+       "compare_at_minor": 10999,
        "shipping_minor": 0
       },
       "renewal": {
@@ -278,9 +283,10 @@
          "qty": 5
         }
        ],
-       "price_minor": 10990,
+       "price_minor": 9999,
        "shipping_minor": 0,
-       "cadence_days": 150
+       "cadence_days": 30,
+       "multi_user": true
       }
      },
      "one_time": {
@@ -290,7 +296,7 @@
         "qty": 5
        }
       ],
-      "price_minor": 12990,
+      "price_minor": 10999,
       "shipping_minor": 0
      }
     }
@@ -300,7 +306,7 @@
    ]
   },
   {
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "brand": "ritora",
    "markets": [
@@ -325,8 +331,8 @@
    ],
    "tiers": [
     {
-     "tier_id": "1m",
-     "label_key": "tier.1m",
+     "tier_id": "1x",
+     "label_key": "tier.buy1",
      "is_default": false,
      "supply_days": 30,
      "subscription": {
@@ -341,8 +347,8 @@
          "qty": 1
         }
        ],
-       "price_minor": 4490,
-       "compare_at_minor": 5990,
+       "price_minor": 5499,
+       "compare_at_minor": 6999,
        "shipping_minor": 0
       },
       "renewal": {
@@ -356,9 +362,10 @@
          "qty": 1
         }
        ],
-       "price_minor": 5490,
+       "price_minor": 6499,
        "shipping_minor": 0,
-       "cadence_days": 30
+       "cadence_days": 30,
+       "multi_user": false
       }
      },
      "one_time": {
@@ -372,13 +379,13 @@
         "qty": 1
        }
       ],
-      "price_minor": 5990,
+      "price_minor": 6999,
       "shipping_minor": 390
      }
     },
     {
-     "tier_id": "3m",
-     "label_key": "tier.3m",
+     "tier_id": "2+1",
+     "label_key": "tier.buy2get1",
      "is_default": true,
      "supply_days": 90,
      "subscription": {
@@ -393,8 +400,8 @@
          "qty": 3
         }
        ],
-       "price_minor": 10990,
-       "compare_at_minor": 15990,
+       "price_minor": 8999,
+       "compare_at_minor": 13499,
        "shipping_minor": 0
       },
       "renewal": {
@@ -408,9 +415,10 @@
          "qty": 3
         }
        ],
-       "price_minor": 13490,
+       "price_minor": 12499,
        "shipping_minor": 0,
-       "cadence_days": 90
+       "cadence_days": 30,
+       "multi_user": true
       }
      },
      "one_time": {
@@ -424,13 +432,13 @@
         "qty": 3
        }
       ],
-      "price_minor": 15990,
+      "price_minor": 13499,
       "shipping_minor": 0
      }
     },
     {
-     "tier_id": "5m",
-     "label_key": "tier.5m",
+     "tier_id": "3+2",
+     "label_key": "tier.buy3get2",
      "is_default": false,
      "supply_days": 150,
      "subscription": {
@@ -445,8 +453,8 @@
          "qty": 5
         }
        ],
-       "price_minor": 16490,
-       "compare_at_minor": 23990,
+       "price_minor": 11999,
+       "compare_at_minor": 19999,
        "shipping_minor": 0
       },
       "renewal": {
@@ -460,9 +468,10 @@
          "qty": 5
         }
        ],
-       "price_minor": 20990,
+       "price_minor": 17999,
        "shipping_minor": 0,
-       "cadence_days": 150
+       "cadence_days": 30,
+       "multi_user": true
       }
      },
      "one_time": {
@@ -476,7 +485,7 @@
         "qty": 5
        }
       ],
-      "price_minor": 23990,
+      "price_minor": 19999,
       "shipping_minor": 0
      }
     }
