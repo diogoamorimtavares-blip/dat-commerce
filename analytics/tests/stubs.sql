@@ -1,0 +1,2 @@
+create table public.dr_event_log (id serial, event_id text, name text, brand text default 'ritora', market text, order_id text, subscription_id text, attribution_id text, value_minor int, occurred_at timestamptz, payload jsonb);
+create table public.dr_subscription (id text primary key, market text, offer_id text, tier_id text, status text, cadence_days int, renewal_index int default 0, created_at timestamptz, cancelled_at timestamptz, cancel_reason text, first_failed_at timestamptz, attribution_id text, attribution jsonb, experiment jsonb);
