@@ -7,6 +7,7 @@ set -euo pipefail
 ENVN="${1:?env: staging|production}"; REF="${2:?git sha or ref}"
 case "$ENVN" in staging|production) ;; *) echo "bad env" >&2; exit 1;; esac
 DC_ROOT="${DC_ROOT:-/opt/dat-commerce}"
+[ "$ENVN" != production ] || [ "${DC_PROD_CONFIRM:-}" = yes ] || { echo "production deploy needs DC_PROD_CONFIRM=yes (owner-approved)" >&2; exit 1; }
 ENV_FILE="$DC_ROOT/env/$ENVN.env"
 STATE="$DC_ROOT/state/$ENVN"; mkdir -p "$STATE"
 SRC="${DC_SRC:-${DC_REPO_DIR:-$DC_ROOT/app}}"          # override for local proof
