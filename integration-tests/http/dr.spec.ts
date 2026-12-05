@@ -73,7 +73,7 @@ medusaIntegrationTestRunner({
       expect(sb.consent.accepted).toBe(true); expect(sb.experiment.arm).toBe('A_storefront_pdp__standard_checkout')
       const log = await until(() => (getContainer().resolve('dr_event') as any).listDrEventLogs({ order_id: r.complete.order_id }), l => l.length >= 2)
       expect(log.map((e: any) => e.name)).toEqual(expect.arrayContaining(['Order Placed', 'Subscription Started']))
-      const ob = await until(async () => (await (getContainer().resolve('dr_fulfilment') as any).listDrFulfilmentOutboxes({ order_id: r.complete.order_id }))[0], b => !!b)
+      const ob = await until(async () => (await (getContainer().resolve('dr_fulfilment') as any).listDrFulfilmentOutboxes({ order_id: r.complete.order_id }))[0], b => !!b && b.status !== 'pending')
       expect(ob).toMatchObject({ status: 'held', target: 'none', external_id: `medusa:${r.complete.order_id}`, brand: 'ritora' })
       expect(ob.payload).toMatchObject({ schema: 'dat.fulfilment_order.v1', store_domain: 'dat-commerce:ritora', is_renewal: false, tags: expect.arrayContaining(['subscription']) })
     })
