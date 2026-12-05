@@ -102,7 +102,7 @@ services:
     restart: unless-stopped
     logging: *logging
     command: tunnel --no-autoupdate run
-    environment: { TUNNEL_TOKEN: "${TUNNEL_TOKEN:?set TUNNEL_TOKEN}" }
+    environment: { TUNNEL_TOKEN: "${TUNNEL_TOKEN:-}" }
     depends_on: [server]
     networks: [internal]
 

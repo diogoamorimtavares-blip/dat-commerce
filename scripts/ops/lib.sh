@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+export RCLONE_CONFIG="${RCLONE_CONFIG:-/dev/null}"
 # Shared ops helpers. Config comes from /etc/dat-commerce/ops.env (0600) or the environment (tests).
 [ -r "${OPS_ENV:-/etc/dat-commerce/ops.env}" ] && . "${OPS_ENV:-/etc/dat-commerce/ops.env}"
 DC_ROOT="${DC_ROOT:-/opt/dat-commerce}"

@@ -1,0 +1,31 @@
+name: ci
+on:
+  pull_request:
+  push: { branches: [main] }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --legacy-peer-deps
+      - run: npx tsc --noEmit
+      - run: npm run test:unit
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with: { context: ., push: false, tags: "dat-commerce:ci", cache-from: "type=gha", cache-to: "type=gha,mode=max" }
+  ops-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y -qq shellcheck
+      - run: shellcheck -S warning deploy/*.sh scripts/ops/*.sh
+      - run: |
+          for e in staging production; do
+            DC_ENV_FILE=deploy/env/$e.env.example docker compose --env-file deploy/env/$e.env.example -f docker-compose.prod.yml config -q
+          done

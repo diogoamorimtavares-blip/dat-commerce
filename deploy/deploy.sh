@@ -32,7 +32,8 @@ PROFILES=""; SVCS="server worker"
 if grep -Eq '^TUNNEL_TOKEN=.+' "$ENV_FILE"; then PROFILES="--profile tunnel"; SVCS="server worker cloudflared"; fi
 
 TAG="$SHA"
-docker build --build-arg GIT_SHA="$SHA" -t "dat-commerce:$SHA" "$SRC"
+# shellcheck disable=SC2086
+docker build ${DOCKER_BUILD_ARGS:-} --build-arg GIT_SHA="$SHA" -t "dat-commerce:$SHA" "$SRC"
 
 log "ensuring postgres + redis are up"
 dc up -d --wait postgres redis
