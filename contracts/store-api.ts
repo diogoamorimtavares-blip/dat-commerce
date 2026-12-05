@@ -2,7 +2,7 @@
  * DR Store API — custom Medusa routes under /store/dr/* (owner: Commerce
  * stream). Called ONLY server-side by the datsites BFF (`/api/dr/checkout/*`),
  * with the brand's publishable key (x-publishable-api-key). Both checkout
- * presentations (standard "Shopify-style" and mobile DR one-page) use the SAME
+ * presentations (standard cart-style and mobile DR one-page) use the SAME
  * calls — presentation never forks money logic.
  */
 import type { MarketKey, OfferVersion } from './offer'

@@ -3,7 +3,7 @@
 #   1. env/<env>.env             non-secret config (URLs, CORS, sizing)
 #   2. secrets/<env>.env         KEY=value per line (the primary secrets file; never modified here)
 #   3. secrets/<name> files      optional overlay, one value per file (stripe_secret_key, ...)
-# Empty values are dropped. Without Stripe/PayPal/etc. the app falls back to manual_test + dry_run bridges.
+# Empty values are dropped. Without Stripe/PayPal/etc. the app falls back to manual_test; FULFILMENT_TARGET=none holds paid orders in the outbox.
 set -euo pipefail
 ENVN="${1:?env}"; DC_ROOT="${DC_ROOT:-/opt/dat-commerce}"; SD="${DC_SECRETS_DIR:-$DC_ROOT/secrets}"
 BASE="$DC_ROOT/env/$ENVN.env"; OUT="$DC_ROOT/state/$ENVN/runtime.env"
@@ -17,7 +17,7 @@ readkv() { [ -r "$1" ] || return 0; local l k v
   done < "$1"; }
 readkv "$BASE"; readkv "$SD/$ENVN.env"
 for pair in STRIPE_API_KEY:stripe_secret_key STRIPE_WEBHOOK_SECRET:stripe_webhook_secret STRIPE_PUBLISHABLE_KEY:stripe_publishable_key \
-  PAYPAL_CLIENT_ID:paypal_client_id PAYPAL_CLIENT_SECRET:paypal_client_secret SHOPIFY_ADMIN_TOKEN:shopify_admin_token \
+  PAYPAL_CLIENT_ID:paypal_client_id PAYPAL_CLIENT_SECRET:paypal_client_secret SUPPLY_INGEST_SECRET:supply_ingest_secret SUPPLY_CALLBACK_SECRET:supply_callback_secret \
   KLAVIYO_PRIVATE_KEY:klaviyo_private_key META_CAPI_TOKEN:meta_capi_token SENTRY_DSN:sentry_dsn \
   JWT_SECRET:jwt_secret COOKIE_SECRET:cookie_secret POSTGRES_PASSWORD:postgres_password REDIS_PASSWORD:redis_password; do
   f="$SD/${pair#*:}"; [ -s "$f" ] && put "${pair%%:*}" "$(tr -d '\r\n' < "$f")"
