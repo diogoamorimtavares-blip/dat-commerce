@@ -30,6 +30,10 @@ if (process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET) {
   })
 }
 
+if (process.env.AIRWALLEX_CLIENT_ID && process.env.AIRWALLEX_API_KEY) {
+  paymentProviders.push({ resolve: './src/modules/payment-airwallex', id: 'airwallex', options: {} })
+}
+
 const redisModules = redisUrl
   ? [
       { key: Modules.EVENT_BUS, resolve: '@medusajs/medusa/event-bus-redis', options: { redisUrl } },

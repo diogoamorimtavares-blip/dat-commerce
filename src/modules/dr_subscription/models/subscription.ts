@@ -29,6 +29,7 @@ const DrSubscription = model.define('dr_subscription', {
   experiment: model.json().nullable(),
   marketing_consent: model.boolean().default(false),
   consent: model.json().nullable(),        // subscription consent evidence
+  seller_entity: model.text().nullable(),
   multi_user: model.boolean().default(false),
   first_failed_at: model.dateTime().nullable(),
   renewal_index: model.number().default(0), // renewals completed

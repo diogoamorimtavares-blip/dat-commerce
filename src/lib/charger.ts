@@ -1,7 +1,8 @@
+import { awxChargeConsent } from './airwallex'
 import { paypalChargeVault } from './paypal'
 /**
  * Off-session charging of a vaulted payment method (renewals, one-click post-purchase).
- * payment_method_ref formats:  stripe "cus_x|pm_y"  ·  paypal "vault:<id>"  ·  manual_test "manual_test:<ok|decline>:<tag>"
+ * payment_method_ref formats:  stripe "cus_x|pm_y"  ·  airwallex "awx:<customer>|<consent>"  ·  paypal "vault:<id>"  ·  manual_test "manual_test:<ok|decline>:<tag>"
  * Never stores a PAN — only provider vault tokens.
  */
 export interface ChargeResult { ok: boolean; reference?: string; error_code?: string; requires_action?: boolean }
@@ -31,5 +32,6 @@ export async function chargeOffSession(i: ChargeInput): Promise<ChargeResult> {
   if (i.provider === 'paypal') {
     return paypalChargeVault(i)
   }
+  if (i.provider === 'airwallex') return awxChargeConsent(i)
   return { ok: false, error_code: 'provider_unknown' }
 }

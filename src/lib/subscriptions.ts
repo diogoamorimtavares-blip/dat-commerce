@@ -7,7 +7,9 @@ import type { Address } from '../../contracts/store-api'
 import { DEFAULT_BRAND, brandDisplayId } from './brand'
 import { chargeOffSession } from './charger'
 import { paypalApi } from './paypal'
+import { awxCreateIntent } from './airwallex'
 import { emitLifecycle } from './events'
+import { sellerEntity } from './entities'
 import { DrError, addDays, allocateLines, vatIncluded } from './offers'
 import { vatRate } from './brand'
 
@@ -20,6 +22,7 @@ const SAVE_DISCOUNT_PERCENT = () => Number(process.env.SAVE_DISCOUNT_PERCENT ?? 
 export function vaultRef(provider: string, session: any, dr: any, cartId: string): { ref: string; customer?: string } {
   if (provider === 'stripe') return { ref: `${session?.customer ?? ''}|${session?.payment_method ?? ''}`, customer: session?.customer }
   if (provider === 'paypal') return { ref: `vault:${session?.vault_id ?? ''}` }
+  if (provider === 'airwallex') return { ref: `awx:${session?.customer_id ?? ''}|${session?.consent_id ?? ''}`, customer: session?.customer_id }
   return { ref: `manual_test:${dr.test_vault ?? 'ok'}:${cartId}` }
 }
 
@@ -37,7 +40,7 @@ export async function createSubscriptionFromOrder(container: any, p: { order: an
     payment_provider: p.dr.payment_provider, payment_method_ref: vault.ref, provider_customer_ref: vault.customer ?? null,
     shipping_address: pickAddress(a), origin_order_id: p.order.id,
     attribution_id: p.dr.attribution?.attribution_id ?? null, attribution: p.dr.attribution ?? null, experiment: p.dr.experiment ?? null,
-    marketing_consent: !!p.dr.marketing_consent, consent: p.dr.subscription_consent ?? null,
+    seller_entity: sellerEntity(p.dr.payment_provider), marketing_consent: !!p.dr.marketing_consent, consent: p.dr.subscription_consent ?? null,
   })
 }
 
@@ -289,7 +292,7 @@ export async function createRenewalOrder(container: any, sub: any, idx: number, 
   const meta = {
     brand: DEFAULT_BRAND, display_id: brandDisplayId(order.display_id), is_renewal: true, renewal_index: idx, subscription_id: sub.id, finalized: true,
     offer: { offer_id: sub.offer_id, version: sub.offer_version, tier_id: sub.tier_id, purchase: 'subscription' }, market: sub.market, locale: sub.locale,
-    attribution_id: sub.attribution_id, attribution: sub.attribution, experiment: sub.experiment, payment_provider: sub.payment_provider, payment_reference: reference,
+    attribution_id: sub.attribution_id, attribution: sub.attribution, experiment: sub.experiment, payment_provider: sub.payment_provider, seller_entity: sub.seller_entity ?? sellerEntity(sub.payment_provider), payment_reference: reference,
     total_minor: total, tax_included_minor: vatIncluded(total, vatRate(sub.market)), paid_at: now.toISOString(), ...metaExtra,
   }
   await container.resolve(Modules.ORDER).updateOrders(order.id, { metadata: { dr: meta } })
@@ -312,6 +315,10 @@ export async function paymentMethodSetup(container: any, sub: any) {
   if (sub.payment_provider === 'paypal') {
     const t = await paypalApi('/v3/vault/setup-tokens', { method: 'POST', body: { payment_source: { paypal: { usage_type: 'MERCHANT', usage_pattern: 'SUBSCRIPTION_POSTPAID', experience_context: { return_url: process.env.PAYPAL_RETURN_URL ?? 'https://ritora.shop/account', cancel_url: process.env.PAYPAL_RETURN_URL ?? 'https://ritora.shop/account' } } } } })
     return { provider: 'paypal', approval_url: t.links?.find((l: any) => l.rel === 'approve')?.href }
+  }
+  if (sub.payment_provider === 'airwallex') {
+    const it = await awxCreateIntent({ amount_minor: 100, currency: 'EUR', request_id: `setup:${sub.id}:${Date.now()}`, merchant_order_id: `setup:${sub.id}`, customer_id: String(sub.payment_method_ref).replace(/^awx:/, '').split('|')[0] })
+    return { provider: 'airwallex', client_secret: it.client_secret, intent_id: it.id }
   }
   throw new DrError('provider_unknown', 'unknown provider')
 }

@@ -76,7 +76,7 @@ export async function seedRitora(container: any) {
     let r = existing.find((x: any) => x.metadata?.market === market)
     if (!r) {
       ;[r] = (await createRegionsWorkflow(container).run({
-        input: { regions: [{ name: market.toUpperCase(), currency_code: m.currency, countries: [m.country], payment_providers: ['pp_system_default', ...(process.env.STRIPE_API_KEY ? ['pp_stripe_stripe'] : []), ...(process.env.PAYPAL_CLIENT_ID ? ['pp_paypal_paypal'] : [])], metadata: { market, brand: 'ritora' } }] },
+        input: { regions: [{ name: market.toUpperCase(), currency_code: m.currency, countries: [m.country], payment_providers: ['pp_system_default', ...(process.env.STRIPE_API_KEY ? ['pp_stripe_stripe'] : []), ...(process.env.PAYPAL_CLIENT_ID ? ['pp_paypal_paypal'] : []), ...(process.env.AIRWALLEX_CLIENT_ID && process.env.AIRWALLEX_API_KEY ? ['pp_airwallex_airwallex'] : [])], metadata: { market, brand: 'ritora' } }] },
       })).result
       await createTaxRegionsWorkflow(container).run({
         input: [{ country_code: m.country, provider_id: 'tp_system', default_tax_rate: { rate: vatRate(market), name: `VAT ${market.toUpperCase()}`, code: `vat-${market}` } }],
