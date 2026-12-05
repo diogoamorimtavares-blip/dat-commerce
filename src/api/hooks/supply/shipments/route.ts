@@ -24,7 +24,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   const r = applyShipmentNotice(o.metadata, n)
   if (r.changed) await req.scope.resolve(Modules.ORDER).updateOrders(orderId, { metadata: r.metadata })
   if (r.newlyShipped) {
-    const d = o.metadata?.dr ?? {}
+    const d: any = (o.metadata as any)?.dr ?? {}
     await emitLifecycle(req.scope, {
       event_id: `fulfilled:${orderId}:${n.shipment_id}`, name: 'Order Fulfilled', market: d.market ?? 'es', locale: d.locale ?? 'es-ES',
       customer: { id: o.customer_id ?? '', email: o.email, marketing_consent: !!d.marketing_consent }, order_id: orderId,
