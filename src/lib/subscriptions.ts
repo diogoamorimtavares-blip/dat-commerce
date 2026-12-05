@@ -117,8 +117,11 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
     }
     case 'resume': {
       if (sub.status !== 'paused') throw new DrError('not_paused', 'subscription is not paused', 409)
-      const out = await upd({ status: 'active', paused_until: null, next_charge_at: now })
-      await ev('Subscription Resumed'); return { subscription: out }
+      // Manual resume before the pause ends: charge tomorrow (never immediately). An auto-end instead charges on paused_until,
+      // after the Renewal Upcoming reminder (runRenewals).
+      const next = addDays(now, 1)
+      const out = await upd({ status: 'active', paused_until: null, next_charge_at: next })
+      await ev('Subscription Resumed', { next_charge_at: next.toISOString() }); return { subscription: out }
     }
     case 'reschedule': {
       active()
@@ -234,9 +237,9 @@ export async function runRenewals(container: any, now = new Date()): Promise<Ren
     if (!sub.next_charge_at) continue
     const due = new Date(sub.next_charge_at)
     // reminder
-    if (sub.status === 'active' && due > now && due <= addDays(now, RENEWAL_REMINDER_DAYS_BEFORE) && (!sub.last_reminder_for || +new Date(sub.last_reminder_for) !== +due)) {
+    if ((sub.status === 'active' || sub.status === 'paused') && due > now && due <= addDays(now, RENEWAL_REMINDER_DAYS_BEFORE) && (!sub.last_reminder_for || +new Date(sub.last_reminder_for) !== +due)) {
       await s.updateDrSubscriptions({ id: sub.id, last_reminder_for: due })
-      await lifecycle(container, sub, 'Renewal Upcoming', { value_minor: sub.renewal_price_minor + sub.shipping_minor, renewal_index: sub.renewal_index + 1 }); report.reminded.push(sub.id)
+      await lifecycle(container, sub, 'Renewal Upcoming', { value_minor: sub.renewal_price_minor + sub.shipping_minor, renewal_index: sub.renewal_index + 1, next_charge_at: due.toISOString() }); report.reminded.push(sub.id)
     }
     if (due > now) continue
     if (sub.status === 'paused' && sub.paused_until && new Date(sub.paused_until) > now) continue

@@ -13,6 +13,8 @@ async function until<T>(fn: () => Promise<T>, ok: (v: T) => boolean, ms = 25_000
   return v
 }
 
+const untilOk = until
+
 medusaIntegrationTestRunner({
   inApp: true,
   env: {},
@@ -172,6 +174,30 @@ medusaIntegrationTestRunner({
         const br = await until(async () => (await getContainer().resolve('order').listOrders({ id: r.complete.order_id }))[0].metadata.bridge, b => !!b)
         expect(br.payload.order.metafields.find((m: any) => m.key === 'seller_entity').value).toBe('hk')
       } finally { delete process.env.DR_PAYMENT_ENTITY_MANUAL_TEST }
+    })
+
+    it('pause: manual resume charges in 1 day; auto-end charges on paused_until after the Renewal Upcoming reminder', async () => {
+      const c = getContainer(); const events = (id: string) => (c.resolve('dr_event') as any).listDrEventLogs({ subscription_id: id })
+      // manual resume before the pause ends
+      const a = await buy({ purchase: 'subscription' }); const ida = a.complete.subscription_id
+      const t0 = new Date(); const until_ = addDays(t0, 20)
+      await runCommand(c, await getOwned(c, ida, { email: a.email }), { type: 'pause', until: until_.toISOString() }, 'p1', t0)
+      const resumed = await runCommand(c, await getOwned(c, ida, { email: a.email }), { type: 'resume' }, 'p2', t0)
+      expect(resumed.subscription.status).toBe('active')
+      expect(+new Date(resumed.subscription.next_charge_at)).toBe(+addDays(t0, 1))
+      const ev = await untilOk(() => events(ida), l => l.some((e: any) => e.name === 'Subscription Resumed'))
+      expect(ev.find((e: any) => e.name === 'Subscription Resumed').payload.next_charge_at).toBe(addDays(t0, 1).toISOString())
+      expect((await runRenewals(c, t0)).charged).not.toContain(ida)           // not charged now
+      expect((await runRenewals(c, addDays(t0, 1.01))).charged).toContain(ida) // charged the next day
+      // auto-end of the pause
+      const b = await buy({ purchase: 'subscription' }); const idb = b.complete.subscription_id
+      await runCommand(c, await getOwned(c, idb, { email: b.email }), { type: 'pause', until: until_.toISOString() }, 'p3', t0)
+      expect((await runRenewals(c, addDays(t0, 10))).charged).not.toContain(idb)
+      const rem = await runRenewals(c, addDays(until_, -3)); expect(rem.reminded).toContain(idb); expect(rem.charged).not.toContain(idb)
+      const end = await runRenewals(c, addDays(until_, 0.01)); expect(end.charged).toContain(idb)
+      const sb = await sub(idb); expect(sb.status).toBe('active'); expect(sb.renewal_index).toBe(1)
+      const names = (await untilOk(() => events(idb), l => l.some((e: any) => e.name === 'Renewal Succeeded'))).map((e: any) => e.name)
+      expect(names.indexOf('Renewal Upcoming')).toBeGreaterThan(-1); expect(names.indexOf('Renewal Upcoming')).toBeLessThan(names.indexOf('Renewal Succeeded'))
     })
 
     it('post-purchase one-click accept charges the saved method once', async () => {

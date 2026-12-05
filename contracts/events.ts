@@ -28,6 +28,8 @@ export interface LifecycleEvent {
   renewal_index?: number           // 0 = first order, 1 = first renewal …
   failure?: { code: string; attempt: number; involuntary: true }
   cancel_reason?: string
+  /** ISO. On 'Subscription Resumed' (manual resume => now+1d), 'Subscription Paused', 'Renewal Upcoming'. */
+  next_charge_at?: string
   attribution_id?: string
   /** Required on 'Checkout Started' and 'Order Placed' (analytics attributes one-time orders too). */
   attribution?: import('./attribution').AttributionRecord
