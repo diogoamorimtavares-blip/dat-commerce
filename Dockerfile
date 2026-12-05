@@ -35,6 +35,7 @@ COPY --from=proddeps --chown=node:node /app/.medusa/server /app/.medusa/server
 # seed/ is compiled into .medusa/server by `medusa build`: docker compose run --rm migrate npx medusa exec ./seed/ritora.js
 # seed reads contracts/provisional-offers.json relative to cwd
 COPY --from=build --chown=node:node /app/contracts/provisional-offers.json /app/.medusa/server/contracts/provisional-offers.json
+COPY --from=build --chown=node:node /app/contracts/provisional-funnels.json /app/.medusa/server/contracts/provisional-funnels.json
 WORKDIR /app/.medusa/server
 RUN mkdir -p static uploads && chown -R node:node static uploads
 USER node
