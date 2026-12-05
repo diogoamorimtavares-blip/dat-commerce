@@ -8,6 +8,14 @@ import { brandDisplayId } from './brand'
  * datsites src/direct-response/shopify/{order-input,order-adapter}.ts. Mode via SHOPIFY_BRIDGE_MODE=dry_run|live (default dry_run).
  * The store is configuration only (SHOPIFY_STORE_DOMAIN) — this code NEVER chooses a store.
  */
+/** Ritora's Shopify store (owner-confirmed 2026-12-05). TuttiBear's store is refused outright. */
+export const DEFAULT_BRIDGE_SHOP = 'bjfgfa-xk.myshopify.com'
+const FORBIDDEN_SHOPS = ['dv1bk5-h9']
+export function bridgeShop(): string {
+  const shop = (process.env.SHOPIFY_BRIDGE_SHOP || process.env.SHOPIFY_STORE_DOMAIN || DEFAULT_BRIDGE_SHOP).trim().toLowerCase()
+  if (FORBIDDEN_SHOPS.some(f => shop.includes(f))) throw new Error(`refusing Shopify store ${shop}: it belongs to TuttiBear, not Ritora`)
+  return shop
+}
 export const bridgeMode = () => (process.env.SHOPIFY_BRIDGE_MODE === 'live' ? 'live' : 'dry_run')
 const money = (minor: number) => ({ shopMoney: { amount: (minor / 100).toFixed(2), currencyCode: 'EUR' } })
 /** Deterministic, collision-safe (hash, not truncation) lookup tag, <= 40 chars. */
@@ -25,7 +33,7 @@ export function buildFulfilmentOrder(o: any): FulfilmentOrder {
     is_renewal: !!d.is_renewal, renewal_index: d.renewal_index ?? 0, currency: 'EUR', email: o.email,
     shipping_address: { first_name: a.first_name, last_name: a.last_name, address_1: a.address_1, address_2: a.address_2 ?? undefined, city: a.city, postal_code: a.postal_code, province: a.province ?? undefined, country_code: (a.country_code ?? '').toLowerCase(), phone: a.phone ?? undefined },
     lines, shipping_minor: shipping, total_minor: total, tax_included_minor: d.tax_included_minor ?? 0,
-    payment: { provider: d.payment_provider ?? 'unknown', reference: d.payment_reference ?? d.payment_method_ref ? 'captured' : 'unknown' }, tags,
+    payment: { provider: d.payment_provider ?? 'unknown', seller_entity: d.seller_entity ?? undefined, reference: d.payment_reference ?? d.payment_method_ref ? 'captured' : 'unknown' }, tags,
   }
 }
 
@@ -51,6 +59,7 @@ export function buildOrderCreateVariables(f: FulfilmentOrder, variantGids: Recor
       metafields: [
         { namespace: 'dat_commerce', key: 'external_id', type: 'single_line_text_field', value: f.external_id },
         { namespace: 'dat_commerce', key: 'display_id', type: 'single_line_text_field', value: f.display_id },
+        ...(f.payment.seller_entity ? [{ namespace: 'dat_commerce', key: 'seller_entity', type: 'single_line_text_field', value: f.payment.seller_entity }] : []),
         { namespace: 'dat_commerce', key: 'total_minor', type: 'single_line_text_field', value: String(f.total_minor) },
       ],
     },
@@ -59,8 +68,8 @@ export function buildOrderCreateVariables(f: FulfilmentOrder, variantGids: Recor
 }
 
 async function gql(query: string, variables: any) {
-  const domain = process.env.SHOPIFY_STORE_DOMAIN, token = process.env.SHOPIFY_ADMIN_TOKEN
-  if (!domain || !token) throw new Error('SHOPIFY_STORE_DOMAIN + SHOPIFY_ADMIN_TOKEN required for live bridge')
+  const domain = bridgeShop(), token = process.env.SHOPIFY_ADMIN_TOKEN
+  if (!token) throw new Error('SHOPIFY_ADMIN_TOKEN required for live bridge')
   const r = await fetch(`https://${domain}/admin/api/${process.env.SHOPIFY_API_VERSION ?? '2025-10'}/graphql.json`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': token }, body: JSON.stringify({ query, variables }) })
   const j: any = await r.json()
   if (!r.ok || j.errors) throw new Error(`shopify ${r.status}: ${JSON.stringify(j.errors ?? j).slice(0, 300)}`)
@@ -78,8 +87,9 @@ export async function bridgeOrder(container: any, orderId: string, force = false
   const f = buildFulfilmentOrder(o)
   let bridge: any
   try {
+    const shop = bridgeShop() // guard runs in dry_run too
     if (bridgeMode() === 'dry_run') {
-      bridge = { status: 'dry_run', mode: 'dry_run', external_id: f.external_id, at: new Date().toISOString(), payload: buildOrderCreateVariables(f) }
+      bridge = { status: 'dry_run', mode: 'dry_run', shop, external_id: f.external_id, at: new Date().toISOString(), payload: buildOrderCreateVariables(f) }
       console.log(`[shopify-bridge:dry_run] ${f.external_id} ${f.display_id} total=${f.total_minor}`)
     } else {
       const found = await gql(`query($q:String!){orders(first:1,query:$q){edges{node{id name}}}}`, { q: `tag:${tag(f.external_id)}` })
