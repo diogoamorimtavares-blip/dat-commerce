@@ -1,4 +1,4 @@
-/** Seller (merchant-of-record) entity per payment provider, for reconciliation. Values: pt | uk | hk (pt = the Portuguese RITORA Stripe account, hk = DAT Global Services Limited / Airwallex). */
+/** Seller (merchant-of-record) entity per payment provider, for reconciliation. Values: pt | uk | hk (pt = Sublime e Otimista, the default EU seller and the Portuguese RITORA Stripe account; hk = DAT Global Services Limited / Airwallex). */
 export type ProviderId = 'stripe' | 'paypal' | 'airwallex' | 'manual_test'
 export interface Routing { order?: string[]; entity?: Record<string, string | undefined> }
 /** Entity for a provider: explicit routing (funnel/market) first, else env DR_PAYMENT_ENTITY_<PROVIDER>. */

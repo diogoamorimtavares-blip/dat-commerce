@@ -1,43 +1,114 @@
 import { ContainerRegistrationKeys } from '@medusajs/framework/utils'
-import type { PostPurchaseAcceptRequest } from '../../contracts/store-api'
+import type { OfferTier, OfferVersion } from '../../contracts/offer'
+import type { PostPurchaseAcceptRequest, PostPurchaseAcceptResponse, PostPurchaseStep } from '../../contracts/store-api'
 import { chargeOffSession } from './charger'
 import { emitLifecycle } from './events'
 import { getOffer } from './checkout'
 import { getFunnel } from './funnels'
-import { DrError, resolveTerms } from './offers'
+import { DrError } from './offers'
 import { createRenewalOrder } from './subscriptions'
-import { stripeClient } from './payments/gateway'
 
-/** One-click post-purchase: charge the saved method off-session and create an add-on order linked to the parent. Idempotent on idempotency_key. */
-export async function acceptPostPurchase(container: any, orderId: string, req: PostPurchaseAcceptRequest) {
-  if (!req?.idempotency_key) throw new DrError('idempotency_key_required', 'idempotency_key required')
+const units = (items: { qty: number }[]) => items.reduce((n, i) => n + i.qty, 0)
+const oneTimeTotal = (t: OfferTier) => t.one_time!.price_minor + t.one_time!.shipping_minor
+
+/**
+ * Which tier a post-purchase step sells (one-time only — an add-on never starts a subscription):
+ *   step 0 (the upsell)       → the offer's default tier (falls back to the cheapest one-time tier);
+ *   step 1+ (the downsell(s)) → the offer's cheapest one-time tier.
+ * So a funnel list of plain offer ids ["ritora-metabolism", "ritora-relax"] reads "3 pouches of Metabolism, else 1 pouch of Relax".
+ */
+export function postPurchaseTier(offer: OfferVersion, index: number): OfferTier | null {
+  const sellable = offer.tiers.filter(t => t.one_time)
+  if (!sellable.length) return null
+  const cheapest = [...sellable].sort((a, b) => oneTimeTotal(a) - oneTimeTotal(b))[0]
+  if (index === 0) return sellable.find(t => t.is_default) ?? cheapest
+  return cheapest
+}
+
+/** The exact terms a step is charged at (price + shipping of the tier's one-time block) — the ONLY source the storefront may display. */
+export function postPurchaseStep(offer: OfferVersion, index: number): PostPurchaseStep | null {
+  const tier = postPurchaseTier(offer, index)
+  if (!tier?.one_time) return null
+  const t = tier.one_time
+  // Struck reference: the cheapest tier's one-time price per unit × this tier's units — a real, verifiable price, shown only when above the charge.
+  const cheapest = postPurchaseTier(offer, 1)!.one_time!
+  const ref = Math.round((cheapest.price_minor / Math.max(units(cheapest.items), 1)) * units(t.items))
+  return {
+    index, offer_id: offer.offer_id, offer_version: offer.version, tier_id: tier.tier_id, purchase: 'one_time', currency: 'EUR',
+    items: t.items, units: units(t.items), price_minor: t.price_minor, shipping_minor: t.shipping_minor, total_minor: t.price_minor + t.shipping_minor,
+    ...(ref > t.price_minor ? { compare_at_minor: ref } : {}),
+  }
+}
+
+/** The order's post-purchase list: the funnel's (when set) overrides the parent offer's. */
+async function allowedIds(container: any, dr: any): Promise<string[]> {
+  const fl = dr.funnel_id ? (await getFunnel(container, dr.funnel_id).catch(() => null))?.post_purchase_offer_ids ?? [] : []
+  if (fl.length) return fl
+  return (await getOffer(container, dr.offer.offer_id, dr.offer.version)).post_purchase_offer_ids ?? []
+}
+
+/** Steps for an order, in funnel order (index = position in the list, so the storefront's `i` maps 1:1). Unknown/unsellable ids are skipped. */
+export async function stepsForOrderMeta(container: any, dr: any): Promise<PostPurchaseStep[]> {
+  const ids = await allowedIds(container, dr)
+  const out: PostPurchaseStep[] = []
+  for (const [i, id] of ids.entries()) {
+    const offer = await getOffer(container, id).catch(() => null)
+    const s = offer && postPurchaseStep(offer, i)
+    if (s) out.push(s)
+  }
+  return out
+}
+
+async function loadParent(container: any, orderId: string) {
   const q = container.resolve(ContainerRegistrationKeys.QUERY)
   const { data } = await q.graph({ entity: 'order', fields: ['id', 'email', 'customer_id', 'metadata', 'shipping_address.*'], filters: { id: orderId } })
   const parent = data[0]
-  const dr = parent?.metadata?.dr
+  if (!parent?.metadata?.dr) throw new DrError('order_not_found', 'order not found', 404)
+  return parent
+}
+
+/** GET /store/dr/post-purchase/:order_id/offers — what the one-click page shows, priced exactly as accept charges. */
+export async function postPurchaseOffers(container: any, orderId: string): Promise<{ order_id: string; steps: PostPurchaseStep[] }> {
+  const parent = await loadParent(container, orderId)
+  return { order_id: orderId, steps: await stepsForOrderMeta(container, parent.metadata.dr) }
+}
+
+/** One-click post-purchase: charge the saved method off-session and create an add-on order linked to the parent. Idempotent on idempotency_key. */
+export async function acceptPostPurchase(container: any, orderId: string, req: PostPurchaseAcceptRequest): Promise<PostPurchaseAcceptResponse> {
+  if (!req?.idempotency_key) throw new DrError('idempotency_key_required', 'idempotency_key required')
+  const parent = await loadParent(container, orderId)
+  const dr = parent.metadata.dr
   if (!dr?.payment_method_ref) throw new DrError('no_saved_payment_method', 'order has no saved payment method', 409)
   const done = dr.post_purchase?.[req.idempotency_key]
-  if (done) return { status: 'completed', order_id: done }
-  const parentOffer = await getOffer(container, dr.offer.offer_id, dr.offer.version)
-  const fl = dr.funnel_id ? (await getFunnel(container, dr.funnel_id)).post_purchase_offer_ids : []
-  const allowed = fl.length ? fl : parentOffer.post_purchase_offer_ids // funnel list (when set) overrides the offer's
-  if (allowed.length && !allowed.includes(req.offer_id)) throw new DrError('offer_not_allowed', 'offer is not a post-purchase offer for this order')
-  const offer = await getOffer(container, req.offer_id)
-  const t = resolveTerms(offer, req.tier_id, 'one_time').acquisition
-  const total = t.price_minor + t.shipping_minor
-  const a = parent.shipping_address
-  const r = await chargeOffSession({ provider: dr.payment_provider, payment_method_ref: dr.payment_method_ref, amount_minor: total, currency: 'EUR', email: parent.email, idempotency_key: `pp:${orderId}:${req.idempotency_key}`, description: `Ritora post-purchase ${req.offer_id}`,
-    metadata: { dr_kind: 'post_purchase', parent_order_id: orderId, offer_id: req.offer_id, ...(dr.test ? { test: 'true' } : {}), ...(dr.controlled_test ? { controlled_test: 'true' } : {}) } })
-  if (!r.ok) {
-    // A one-click add-on is never left half-authorised: an intent that wants SCA is voided (the buyer keeps the main order).
-    if (r.requires_action && r.intent_id && dr.payment_provider === 'stripe') await (await stripeClient()).paymentIntents.cancel(r.intent_id).catch(() => {})
-    return { status: r.requires_action ? 'requires_action' : 'failed', error_code: r.error_code }
+  if (done) return { status: 'completed', order_id: done, charged_minor: dr.post_purchase_charged?.[req.idempotency_key] ?? 0, currency: 'EUR' }
+  const allowed = await allowedIds(container, dr)
+  let offer: OfferVersion
+  let charge: { items: { sku: string; qty: number }[]; price_minor: number; shipping_minor: number }
+  if (allowed.length) {
+    // The order's list decides offer AND tier: only a step the storefront could have shown (priced by the same function) is chargeable.
+    const step = (await stepsForOrderMeta(container, dr)).find(s => s.offer_id === req.offer_id && s.tier_id === req.tier_id)
+    if (!step) throw new DrError('offer_not_allowed', 'offer is not a post-purchase offer for this order')
+    offer = await getOffer(container, req.offer_id, step.offer_version)
+    charge = step
+  } else {
+    // No list on the funnel or the offer (legacy account flow): any current offer's one-time terms for the requested tier.
+    offer = await getOffer(container, req.offer_id)
+    const tier = offer.tiers.find(t => t.tier_id === req.tier_id)
+    if (!tier) throw new DrError('tier_not_found', `tier ${req.tier_id} not in ${offer.offer_id}`, 404)
+    if (!tier.one_time) throw new DrError('purchase_unavailable', `tier ${req.tier_id} has no one-time option`)
+    charge = tier.one_time
   }
-  const pseudo = { market: dr.market, locale: dr.locale, email: parent.email, customer_id: parent.customer_id, shipping_address: { ...a, country_code: a.country_code }, items: t.items, shipping_minor: t.shipping_minor,
+  const total = charge.price_minor + charge.shipping_minor
+  const a = parent.shipping_address
+  const r = await chargeOffSession({ provider: dr.payment_provider, payment_method_ref: dr.payment_method_ref, amount_minor: total, currency: 'EUR', email: parent.email, idempotency_key: `pp:${orderId}:${req.idempotency_key}`, description: `Ritora post-purchase ${req.offer_id}` })
+  if (!r.ok) return { status: r.requires_action ? 'requires_action' : 'failed', error_code: r.error_code }
+  const pseudo = { market: dr.market, locale: dr.locale, email: parent.email, customer_id: parent.customer_id, shipping_address: { ...a, country_code: a.country_code }, items: charge.items, shipping_minor: charge.shipping_minor,
     offer_id: offer.offer_id, offer_version: offer.version, tier_id: req.tier_id, attribution_id: dr.attribution_id, attribution: dr.attribution, experiment: dr.experiment, payment_provider: dr.payment_provider, seller_entity: dr.seller_entity, test: !!dr.test, controlled_test: !!dr.controlled_test, id: '' }
-  const order = await createRenewalOrder(container, pseudo, 0, t.price_minor, r.reference!, new Date(), { is_renewal: false, renewal_index: 0, subscription_id: undefined, parent_order_id: orderId, post_purchase: true, one_off: true, payment_method_ref: dr.payment_method_ref }, r)
+  const order = await createRenewalOrder(container, pseudo, 0, charge.price_minor, r.reference!, new Date(), { is_renewal: false, renewal_index: 0, subscription_id: undefined, parent_order_id: orderId, post_purchase: true, one_off: true, payment_method_ref: dr.payment_method_ref })
   const mod = container.resolve('order')
-  await mod.updateOrders(orderId, { metadata: { ...parent.metadata, dr: { ...dr, post_purchase: { ...(dr.post_purchase ?? {}), [req.idempotency_key]: order.id } } } })
+  await mod.updateOrders(orderId, { metadata: { ...parent.metadata, dr: { ...dr,
+    post_purchase: { ...(dr.post_purchase ?? {}), [req.idempotency_key]: order.id },
+    post_purchase_charged: { ...(dr.post_purchase_charged ?? {}), [req.idempotency_key]: total } } } })
   await emitLifecycle(container, { name: 'Post Purchase Accepted', market: dr.market, locale: dr.locale, customer: { id: parent.customer_id ?? '', email: parent.email, marketing_consent: !!dr.marketing_consent }, order_id: order.id, ...(dr.test ? { test: true } : {}), ...(dr.controlled_test ? { controlled_test: true } : {}), value_minor: total, currency: 'EUR', attribution_id: dr.attribution_id, event_id: `pp:${orderId}:${req.idempotency_key}` })
-  return { status: 'completed', order_id: order.id, order_display_id: (order as any).metadata?.dr?.display_id }
+  return { status: 'completed', order_id: order.id, order_display_id: (order as any).metadata?.dr?.display_id, charged_minor: total, currency: 'EUR' }
 }

@@ -173,6 +173,44 @@ export interface CompleteResponse {
 // POST /store/dr/post-purchase/:order_id/accept  { offer_id, tier_id, idempotency_key }
 // one-click: charges the saved method off-session, appends to the same fulfilment where possible.
 export interface PostPurchaseAcceptRequest { offer_id: string; tier_id: string; idempotency_key: string }
+/** status 'completed' → charged_minor is the EXACT amount charged to the saved method (price + shipping of the step's one-time terms). */
+export interface PostPurchaseAcceptResponse {
+  status: 'completed' | 'requires_action' | 'failed'
+  order_id?: string; order_display_id?: string
+  charged_minor?: number; currency?: 'EUR'
+  error_code?: string
+}
+/** One one-click step, priced by the same function accept charges with (lib/post-purchase.ts postPurchaseStep).
+ *  Tier rule: step 0 (upsell) = the offer's default tier; step 1+ (downsell) = its cheapest one-time tier. One-time only. */
+export interface PostPurchaseStep {
+  index: number                   // position in the order's post_purchase_offer_ids (funnel list, else the offer's)
+  offer_id: string; offer_version: number; tier_id: string; purchase: 'one_time'; currency: 'EUR'
+  items: { sku: string; qty: number }[]; units: number
+  price_minor: number; shipping_minor: number
+  total_minor: number             // = charged on accept
+  compare_at_minor?: number       // cheapest tier's one-time unit price × units, only when above price_minor
+}
+// GET /store/dr/post-purchase/:order_id/offers → { order_id, steps: PostPurchaseStep[] }
+export type PostPurchaseOffersResponse = { order_id: string; steps: PostPurchaseStep[] }
+
+// GET /store/dr/orders/:ref/summary  (ref = order_… or the checkout session token cart_…) → { summary: OrderSummary }
+// For the confirmation page only: refused (410) once the order is older than DR_ORDER_SUMMARY_MAX_AGE_HOURS (72); when DR_BFF_SECRET is
+// set, x-dr-bff-secret is required. 404 code 'order_pending' = the session exists but its order is not completed yet.
+export interface OrderSummaryLine { sku: string; title: string; qty: number; unit_minor: number; total_minor: number }
+export interface OrderSummary {
+  order_id: string; order_display_id: string; created_at: string; currency: 'EUR'; market: MarketKey
+  email_masked: string
+  lines: OrderSummaryLine[]
+  subtotal_minor: number; shipping_minor: number; discount_minor: number; total_minor: number; tax_included_minor: number
+  offer: { offer_id: string; version: number; tier_id: string; purchase: PurchaseType }
+  funnel_id?: string
+  shipping_address: Omit<Address, 'phone' | 'country_code'> & { country_code: string }
+  subscription: null | { id: string; status: string; next_charge_at: string | null; amount_minor: number; cadence_days: number; items: { sku: string; qty: number }[]; units: number }
+  post_purchase_orders: { order_id: string; order_display_id?: string; total_minor: number; lines: OrderSummaryLine[] }[]
+  purchase_event_id: string; subscribe_event_id?: string
+  post_purchase: PostPurchaseStep[]
+  test?: boolean; controlled_test?: boolean
+}
 
 // GET /store/dr/checkout/providers → { providers: ProviderInfo[] } ordered per DR_PAYMENT_PROVIDER_ORDER (default stripe,airwallex,paypal); only configured providers (+ manual_test outside production)
 export interface ProviderInfo { id: PaymentProviderId; seller_entity: string | null }

@@ -11,7 +11,7 @@ import type {
 } from '../../contracts/store-api'
 import { DEFAULT_BRAND, brandDisplayId, vatRate } from './brand'
 import { DrError, addDays, allocateLines, pickOfferVersion, resolveTerms, vatIncluded, findTier } from './offers'
-import { emitLifecycle } from './events'
+import { checkoutStartedWithEmail, emitLifecycle } from './events'
 import { recordFunnelStep } from './funnel-events'
 import { sellerEntity, successUrl } from './entities'
 import { createSubscriptionFromOrder, vaultRef } from './subscriptions'
@@ -40,6 +40,7 @@ export interface DrCartMeta {
   express?: boolean
   /** The customer-entered discount code applied to this cart (stored spelling); Medusa holds the adjustments. */
   promo_code?: string | null
+  checkout_started_identified?: boolean
 }
 
 /** Deterministic from the order id: returned by Complete so the browser Purchase / Subscribe pixels reuse the server CAPI event_ids (dedup). */
@@ -261,7 +262,11 @@ export async function updateSession(container: any, id: string, req: UpdateSessi
     const a = req.shipping_address
     data.shipping_address = { first_name: a.first_name, last_name: a.last_name, address_1: a.address_1, address_2: a.address_2, city: a.city, postal_code: a.postal_code, province: a.province, country_code: a.country_code, phone: a.phone }
   }
+  // once per session: re-emit 'Checkout Started' with the email so Klaviyo can attach it to a profile (abandonment flow)
+  const started = checkoutStartedWithEmail(dr, req.email, data.customer_id)
+  if (started) dr.checkout_started_identified = true
   await updateCartWorkflow(container).run({ input: { id, ...data } })
+  if (started) await emitLifecycle(container, started as any).catch(() => {})
   let promotion_error: UpdateSessionResponse['promotion_error']
   if (promoChange) {
     await setPromoCode(container, id, promoCode ?? null) // PromoError → 422; the previous code stays applied

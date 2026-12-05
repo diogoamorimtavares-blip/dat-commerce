@@ -1,7 +1,7 @@
 import type { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
 import { ContainerRegistrationKeys, Modules } from '@medusajs/framework/utils'
 import { emitLifecycle } from '../../../../lib/events'
-import { applyShipmentNotice, shipmentProblems } from '../../../../lib/fulfilment/shipments'
+import { applyShipmentNotice, shipmentProblems, trackingOf } from '../../../../lib/fulfilment/shipments'
 import { verify } from '../../../../lib/fulfilment/signature'
 
 /**
@@ -28,7 +28,8 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     await emitLifecycle(req.scope, {
       event_id: `fulfilled:${orderId}:${n.shipment_id}`, name: 'Order Fulfilled', market: d.market ?? 'es', locale: d.locale ?? 'es-ES',
       customer: { id: o.customer_id ?? '', email: o.email, marketing_consent: !!d.marketing_consent }, order_id: orderId,
-      ...(d.subscription_id ? { subscription_id: d.subscription_id } : {}),
+      ...(d.subscription_id ? { subscription_id: d.subscription_id } : {}), ...(trackingOf(n) ? { tracking: trackingOf(n) } : {}),
+      ...(d.test ? { test: true } : {}), ...(d.controlled_test ? { controlled_test: true } : {}),
     } as any)
   }
   return res.status(200).json({ ok: true, changed: r.changed, status: r.metadata.fulfilment?.status ?? null })

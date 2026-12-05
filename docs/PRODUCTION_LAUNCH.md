@@ -67,7 +67,7 @@ cd /opt/dat-commerce/app && docker compose -p dc-staging exec server npx medusa 
 # local / dev: npm run seed:promotions
 ```
 
-**Create a code in the admin** (`https://medusa-staging.datops.dev/app` → Promotions → Create):
+**Create a code in the admin** (`https://medusa.datops.dev/app` → Promotions → Create):
 1. Type: *Amount off order* (or *Amount off products* / *shipping*). Method: *Promotion code*, code e.g. `SUMMER15` (shared,
    no spaces). *Automatic* instead = applies to every eligible cart with no code; it shows in the quote as a discount line.
 2. Value: percentage, or a fixed amount in **EUR, tax-inclusive** ("Tax inclusive" on, prices are VAT-inclusive).

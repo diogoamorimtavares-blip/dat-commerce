@@ -25,3 +25,11 @@ export function bffCustomer(req: MedusaRequest): { id?: string; email?: string }
 }
 
 export const scId = (req: any): string | undefined => req.publishable_key_context?.sales_channel_ids?.[0]
+
+/** Server-to-server reads that return order PII: when DR_BFF_SECRET is configured, x-dr-bff-secret must match it. */
+export function requireBffSecretIfConfigured(req: MedusaRequest): void {
+  const secret = process.env.DR_BFF_SECRET
+  if (!secret) return
+  const got = String(req.headers['x-dr-bff-secret'] ?? '')
+  if (!(got.length === secret.length && timingSafeEqual(Buffer.from(got), Buffer.from(secret)))) throw new DrError('unauthorized', 'invalid BFF credentials', 401)
+}
