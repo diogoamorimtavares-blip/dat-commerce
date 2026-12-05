@@ -29,4 +29,7 @@ export interface LifecycleEvent {
   failure?: { code: string; attempt: number; involuntary: true }
   cancel_reason?: string
   attribution_id?: string
+  /** Required on 'Checkout Started' and 'Order Placed' (analytics attributes one-time orders too). */
+  attribution?: import('./attribution').AttributionRecord
+  experiment?: import('./attribution').ExperimentContext
 }
