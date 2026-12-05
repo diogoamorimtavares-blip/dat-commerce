@@ -1,6 +1,6 @@
 import { Modules } from '@medusajs/framework/utils'
 import { isTestRecord } from './test-mode'
-import { bridgeOrder } from './shopify-bridge'
+import { fulfilOrder } from './fulfilment'
 
 /** Operator tooling for isolated test-order mode: list / purge / release records flagged test=true or controlled_test=true. */
 export interface TestRecords { orders: any[]; subscriptions: any[]; events: any[]; carts: any[] }
@@ -39,6 +39,6 @@ export async function releaseControlledOrder(container: any, orderId: string) {
   if (o.metadata?.test || o.metadata?.dr?.test) throw new Error('test=true orders can never be released to fulfilment')
   if (!o.metadata?.controlled_test && !o.metadata?.dr?.controlled_test) throw new Error('not a controlled_test order')
   await ord.updateOrders(orderId, { metadata: { ...o.metadata, fulfilment_release: new Date().toISOString() } })
-  return bridgeOrder(container, orderId, true)
+  return fulfilOrder(container, orderId)
 }
 export { isTestRecord }

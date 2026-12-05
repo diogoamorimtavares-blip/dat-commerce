@@ -2,8 +2,8 @@
  * Subscriptions — Medusa custom module `dr_subscription` (owner: Commerce).
  * Portal UI (owner: Retention, datsites) calls /store/dr/subscriptions/* via
  * the BFF with a customer session (magic link issued by Medusa auth).
- * Legacy Shopify/Appstle subscribers are NOT migrated (TuttiBear + existing
- * Ritora subscribers stay where they are).
+ * Medusa is the only subscription system for DAT Commerce brands. Nothing is imported from Shopify/Appstle;
+ * TuttiBear's Shopify subscriptions are out of scope (see docs/PLATFORM_SHOPIFY_INDEPENDENCE.md).
  */
 export type SubscriptionStatus = 'active' | 'paused' | 'past_due' | 'cancelled' | 'expired'
 

@@ -6,7 +6,7 @@ import { acceptPostPurchase } from '../../src/lib/post-purchase'
 import { DrError, addDays } from '../../src/lib/offers'
 import { listTestRecords, purgeTestRecords, releaseControlledOrder } from '../../src/lib/test-records'
 import { isFulfilmentExcluded } from '../../src/lib/test-mode'
-import { buildFulfilmentOrder } from '../../src/lib/shopify-bridge'
+import { buildFulfilmentOrder } from '../../src/lib/fulfilment/order'
 import { saveFunnelVersion, saveOfferVersion } from '../../src/lib/funnels'
 
 jest.setTimeout(180_000)
@@ -79,8 +79,9 @@ medusaIntegrationTestRunner({
       expect(sb.consent.accepted).toBe(true); expect(sb.experiment.arm).toBe('A_storefront_pdp__standard_checkout')
       const log = await until(() => (getContainer().resolve('dr_event') as any).listDrEventLogs({ order_id: r.complete.order_id }), l => l.length >= 2)
       expect(log.map((e: any) => e.name)).toEqual(expect.arrayContaining(['Order Placed', 'Subscription Started']))
-      const br = await until(async () => (await getContainer().resolve('order').listOrders({ id: r.complete.order_id }))[0].metadata.bridge, b => !!b)
-      expect(br.status).toBe('dry_run'); expect(br.shop).toBe('bjfgfa-xk.myshopify.com'); expect(br.payload.order.financialStatus).toBe('PAID')
+      const ob = await until(async () => (await (getContainer().resolve('dr_fulfilment') as any).listDrFulfilmentOutboxes({ order_id: r.complete.order_id }))[0], b => !!b && b.status !== 'pending')
+      expect(ob).toMatchObject({ status: 'held', target: 'none', external_id: `medusa:${r.complete.order_id}`, brand: 'ritora' })
+      expect(ob.payload).toMatchObject({ schema: 'dat.fulfilment_order.v1', store_domain: 'dat-commerce:ritora', is_renewal: false, tags: expect.arrayContaining(['subscription']) })
     })
 
     it('quote changes with tier, purchase type and bump', async () => {
@@ -174,15 +175,15 @@ medusaIntegrationTestRunner({
       expect((await cmd({ type: 'change_cadence', cadence_days: 30 }, 'c30')).data.subscription.cadence_days).toBe(30)
     })
 
-    it('seller entity is stamped on order metadata, subscription and the bridge payload', async () => {
+    it('seller entity is stamped on order metadata, subscription and the fulfilment payload', async () => {
       process.env.DR_PAYMENT_ENTITY_MANUAL_TEST = 'hk'
       try {
         const r = await buy({ purchase: 'subscription' })
         const o = (await getContainer().resolve('order').listOrders({ id: r.complete.order_id }))[0]
         expect(o.metadata.dr.seller_entity).toBe('hk')
         expect((await sub(r.complete.subscription_id)).seller_entity).toBe('hk')
-        const br = await until(async () => (await getContainer().resolve('order').listOrders({ id: r.complete.order_id }))[0].metadata.bridge, b => !!b)
-        expect(br.payload.order.metafields.find((m: any) => m.key === 'seller_entity').value).toBe('hk')
+        const ob = await until(async () => (await (getContainer().resolve('dr_fulfilment') as any).listDrFulfilmentOutboxes({ order_id: r.complete.order_id }))[0], b => !!b)
+        expect(ob.payload.payment.seller_entity).toBe('hk')
       } finally { delete process.env.DR_PAYMENT_ENTITY_MANUAL_TEST }
     })
 
@@ -268,7 +269,7 @@ medusaIntegrationTestRunner({
           expect({ offer, tier, purchase, ...Object.fromEntries(Object.keys(exp).map(k => [k, units(f, k)])) }).toEqual({ offer, tier, purchase, ...exp })
           expect(units(f)).toBe(Object.values(exp).reduce((a, b) => a + b, 0))
           expect(f.external_id).toBe(`medusa:${r.complete.order_id}`); expect(f.is_renewal).toBe(false)
-          expect(f.tags).toEqual(purchase === 'subscription' ? ['medusa', 'dr', 'subscription'] : ['medusa', 'dr'])
+          expect(f.tags).toEqual(purchase === 'subscription' ? ['dat-commerce', 'dr', 'subscription'] : ['dat-commerce', 'dr'])
           expect(f.payment.seller_entity).toBe('uk'); expect([offer, tier, purchase, f.total_minor]).toEqual([offer, tier, purchase, r.quote.total_now_minor])
           expect(f.display_id).toMatch(/^RIT-\d+$/); expect(f.shipping_address.country_code).toBe('es')
         }
@@ -282,7 +283,7 @@ medusaIntegrationTestRunner({
             expect(orderId).toBeTruthy()
             const f = await fo(orderId)
             expect(seen.has(f.external_id)).toBe(false); seen.add(f.external_id)
-            expect(f.is_renewal).toBe(true); expect(f.renewal_index).toBe(idx); expect(f.tags).toEqual(['medusa', 'dr', 'subscription', `renewal-${idx}`])
+            expect(f.is_renewal).toBe(true); expect(f.renewal_index).toBe(idx); expect(f.tags).toEqual(['dat-commerce', 'dr', 'subscription', `renewal-${idx}`])
             for (const [sku, n] of Object.entries(exp)) expect(units(f, sku)).toBe(n)
             expect(f.payment.seller_entity).toBe('uk')
             at = addDays(at, 31)
@@ -332,8 +333,8 @@ medusaIntegrationTestRunner({
         const ro = (await c.resolve('order').listOrders({ id: rid }))[0]
         expect(ro.metadata.test).toBe(true); expect(ro.metadata.dr.test).toBe(true); expect(isFulfilmentExcluded(ro)).toBe(true)
         await wait(1500)
-        expect((await c.resolve('order').listOrders({ id: done.data.order_id }))[0].metadata.bridge).toBeUndefined()
-        expect((await c.resolve('order').listOrders({ id: rid }))[0].metadata.bridge).toBeUndefined()
+        expect((await (c.resolve('dr_fulfilment') as any).listDrFulfilmentOutboxes({ order_id: done.data.order_id }))[0]).toBeUndefined()
+        expect((await (c.resolve('dr_fulfilment') as any).listDrFulfilmentOutboxes({ order_id: rid }))[0]).toBeUndefined()
         // controlled_test (token + real=1): normal order flagged controlled_test, held from fulfilment until released
         process.env.NODE_ENV = prevEnv // no real provider keys in the suite: use manual_test for the mechanics
         const cs = await api.post('/store/dr/checkout/sessions?real=1', body({ purchase: 'one_time' }), T); const cid = cs.data.session_id
@@ -343,9 +344,9 @@ medusaIntegrationTestRunner({
         expect(cd.data.controlled_test).toBe(true); expect(cd.data.test).toBeUndefined()
         let co = (await c.resolve('order').listOrders({ id: cd.data.order_id }))[0]
         expect(co.metadata.controlled_test).toBe(true); expect(isFulfilmentExcluded(co)).toBe(true)
-        await wait(1000); expect((await c.resolve('order').listOrders({ id: cd.data.order_id }))[0].metadata.bridge).toBeUndefined()
+        await wait(1000); expect((await (c.resolve('dr_fulfilment') as any).listDrFulfilmentOutboxes({ order_id: cd.data.order_id }))[0]).toBeUndefined()
         await releaseControlledOrder(c, cd.data.order_id)
-        co = (await c.resolve('order').listOrders({ id: cd.data.order_id }))[0]; expect(isFulfilmentExcluded(co)).toBe(false); expect(co.metadata.bridge.status).toBe('dry_run')
+        co = (await c.resolve('order').listOrders({ id: cd.data.order_id }))[0]; expect(isFulfilmentExcluded(co)).toBe(false); expect((await (c.resolve('dr_fulfilment') as any).listDrFulfilmentOutboxes({ order_id: cd.data.order_id }))[0]).toMatchObject({ status: 'held', target: 'none' })
         await expect(releaseControlledOrder(c, done.data.order_id)).rejects.toThrow(/never be released/)
         // purge: test=true records go, controlled stays unless explicitly included
         const before = await listTestRecords(c); expect(before.orders.length).toBeGreaterThanOrEqual(3)
