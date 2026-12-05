@@ -17,6 +17,8 @@ import { createSubscriptionFromOrder, vaultRef } from './subscriptions'
 import { getFunnel, routingOf } from './funnels'
 import { ensureTaxInclusivePrices } from './seed-ritora'
 import { flagsOf, manualTestAllowed, resolveTestMode, type TestKind } from './test-mode'
+import { paymentRefsFromSessionData, orderPayment, recordOrderCharge } from './payments/record'
+import { stripeClient } from './payments/gateway'
 
 const PROVIDER_IDS: Record<string, string> = { stripe: 'pp_stripe_stripe', paypal: 'pp_paypal_paypal', airwallex: 'pp_airwallex_airwallex', manual_test: 'pp_system_default' }
 
@@ -237,8 +239,17 @@ export async function initPayment(container: any, id: string, req: InitPaymentRe
   const providerId = PROVIDER_IDS[req.provider]
   const existing = pc.payment_sessions?.find((s: any) => s.provider_id === providerId && s.status === 'pending')
   const data: Record<string, unknown> = {}
-  if (dr.purchase === 'subscription' && req.provider === 'stripe') data.setup_future_usage = 'off_session'
-  if (dr.purchase === 'subscription' && (req.provider === 'paypal' || req.provider === 'airwallex')) data.vault = true
+  const funnel = dr.funnel_id ? await getFunnel(container, dr.funnel_id) : null
+  // Save the method when it will be charged again off-session: renewals, and one-click post-purchase upsells.
+  const saveMethod = dr.purchase === 'subscription' || (funnel?.post_purchase_offer_ids?.length ? true : (await getOffer(container, dr.offer_id, dr.offer_version)).post_purchase_offer_ids.length > 0)
+  if (req.provider === 'stripe') {
+    // ALWAYS off_session: the Payment Element is mounted with setupFutureUsage:'off_session' (deferred intent) and Stripe
+    // rejects a confirm whose intent does not match. Card / Apple Pay / Google Pay via automatic payment methods.
+    if (!cart.customer_id) throw new DrError('email_required', 'set the email before initialising a card payment (the card is saved to the customer)', 422)
+    data.setup_future_usage = 'off_session'
+    data.metadata = { brand: DEFAULT_BRAND, cart_id: id, dr_kind: 'checkout', market: dr.market, offer_id: dr.offer_id, purchase: dr.purchase, ...(dr.funnel_id ? { funnel_id: dr.funnel_id } : {}), ...(kind === 'controlled' ? { controlled_test: 'true' } : {}) }
+  }
+  if (saveMethod && (req.provider === 'paypal' || req.provider === 'airwallex')) data.vault = true
   if (req.provider === 'airwallex') { data.cart_id = id; data.email = cart.email }
   if (req.provider === 'airwallex' || req.provider === 'paypal') data.return_url = successUrl(id)
   let session = existing
@@ -250,7 +261,7 @@ export async function initPayment(container: any, id: string, req: InitPaymentRe
     session = again.payment_collection.payment_sessions.find((s: any) => s.provider_id === providerId)
   }
   dr.payment_provider = req.provider
-  dr.seller_entity = sellerEntity(req.provider, routingOf(dr.funnel_id ? await getFunnel(container, dr.funnel_id) : null, dr.market)) // funnel/market routing wins over env
+  dr.seller_entity = sellerEntity(req.provider, routingOf(funnel, dr.market)) // funnel/market routing wins over env
   if ((req as any).test_vault) dr.test_vault = (req as any).test_vault
   await updateCartWorkflow(container).run({ input: { id, metadata: { ...cart.metadata, dr } } })
   const sd = session?.data ?? {}
@@ -277,12 +288,39 @@ export async function completeSession(container: any, id: string, idempotency_ke
     try {
       result = (await completeCartWorkflow(container).run({ input: { id }, throwOnError: false })) as any
     } catch (e: any) { return { status: 'failed', error_code: e.message } }
-    if (result.errors?.length) return { status: 'failed', error_code: String(result.errors[0]?.error?.message ?? 'complete_failed').slice(0, 200) }
+    if (result.errors?.length) {
+      const action = await pendingAction(cart, dr)
+      if (action) return action
+      return { status: 'failed', error_code: String(result.errors[0]?.error?.message ?? 'complete_failed').slice(0, 200) }
+    }
     const order = result.result?.order ?? result.result
-    if (!order?.id) return { status: 'requires_action' }
+    if (!order?.id) return (await pendingAction(cart, dr)) ?? { status: 'requires_action' }
     await finalizeOrder(container, order.id, idempotency_key)
     return responseFor(container, order.id, id)
   })
+}
+
+/** The session the order was paid with (the provider's authorized/captured session, not just the first one). */
+function sessionData(cart: any, dr: DrCartMeta): any {
+  const sessions: any[] = cart?.payment_collection?.payment_sessions ?? []
+  const pid = PROVIDER_IDS[dr.payment_provider ?? '']
+  const mine = sessions.filter(x => x.provider_id === pid)
+  return (mine.find(x => x.status === 'authorized' || x.status === 'captured') ?? mine[0] ?? sessions[0])?.data ?? {}
+}
+
+/** Stripe first payment still waiting on 3DS / SCA (or an async rail still processing): tell the browser instead of failing. */
+async function pendingAction(cart: any, dr: DrCartMeta): Promise<CompleteResponse | null> {
+  if (dr.payment_provider !== 'stripe') return null
+  const sess = (cart.payment_collection?.payment_sessions ?? []).find((x: any) => x.provider_id === PROVIDER_IDS.stripe)
+  const piId = sess?.data?.id
+  if (!piId) return null
+  try {
+    const pi = await (await stripeClient()).paymentIntents.retrieve(piId)
+    if (pi.status === 'requires_action') return { status: 'requires_action', client_secret: pi.client_secret ?? undefined, error_code: 'authentication_required' }
+    if (pi.status === 'processing') return { status: 'requires_action', error_code: 'payment_processing' } // webhook completes the order
+    if (pi.status === 'requires_payment_method') return { status: 'failed', error_code: pi.last_payment_error?.decline_code ?? pi.last_payment_error?.code ?? 'payment_failed' }
+  } catch { /* fall through to the generic failure */ }
+  return null
 }
 
 async function responseFor(container: any, orderId: string, sessionToken: string): Promise<CompleteResponse> {
@@ -322,15 +360,22 @@ export async function finalizeOrder(container: any, orderId: string, idempotency
       market: dr.market, locale: dr.locale, attribution: dr.attribution, experiment: dr.experiment, attribution_id: dr.attribution?.attribution_id,
       purchase_event_id: purchaseEventId(orderId), checkout_event_id: dr.purchase_event_id, marketing_consent: !!dr.marketing_consent, subscription_consent: dr.subscription_consent ?? null,
       payment_provider: dr.payment_provider, seller_entity: dr.seller_entity ?? sellerEntity(dr.payment_provider!), funnel_id: dr.funnel_id, funnel_version: dr.funnel_version, ...flagsOf(dr.test ? 'test' : dr.controlled_test ? 'controlled' : null), renewal_index: 0, is_renewal: false, total_minor: totalMinor, finalized: true,
-      payment_method_ref: vaultRef(dr.payment_provider!, cart.payment_collection?.payment_sessions?.[0]?.data ?? {}, dr, cartId).ref,
+      payment_method_ref: vaultRef(dr.payment_provider!, sessionData(cart, dr), dr, cartId).ref,
       next_payment_disclosed: terms.renewal ? { amount_minor: terms.renewal.price_minor + terms.renewal.shipping_minor, cadence_days: terms.renewal.cadence_days } : null,
     }
     let sub: any = null
     if (dr.purchase === 'subscription' && terms.renewal) {
-      sub = await createSubscriptionFromOrder(container, { order, cart, dr, offer, terms, paymentSessionData: cart.payment_collection?.payment_sessions?.[0]?.data ?? {} })
+      sub = await createSubscriptionFromOrder(container, { order, cart, dr, offer, terms, paymentSessionData: sessionData(cart, dr) })
       snapshot.subscription_id = sub.id
     }
     await updateOrderWorkflow(container).run({ input: { id: orderId, user_id: 'system', metadata: { ...order.metadata, ...flagsOf(dr.test ? 'test' : dr.controlled_test ? 'controlled' : null), dr: snapshot } } as any })
+    const pay = await orderPayment(container, orderId)
+    const refs = paymentRefsFromSessionData(dr.payment_provider!, pay?.data ?? cart.payment_collection?.payment_sessions?.[0]?.data)
+    await recordOrderCharge(container, {
+      order_id: orderId, provider: dr.payment_provider!, amount_minor: pay?.amount != null ? Math.round(Number(pay.amount) * 100) : totalMinor, payment_id: refs.payment_id, charge_id: refs.charge_id,
+      fee_minor: refs.financials?.fee_minor ?? null, net_minor: refs.financials?.net_minor ?? null, balance_transaction_id: refs.financials?.balance_transaction_id ?? null,
+      subscription_id: snapshot.subscription_id ?? null, seller_entity: snapshot.seller_entity ?? null, test: !!dr.test, controlled_test: !!dr.controlled_test, kind_detail: 'first_order',
+    })
     await container.resolve(Modules.CART).updateCarts(cartId, { metadata: { ...cart.metadata, dr: { ...dr, order_id: orderId } } })
     const customer = { id: order.customer_id ?? '', email: order.email, marketing_consent: !!dr.marketing_consent, first_name: order.shipping_address?.first_name, last_name: order.shipping_address?.last_name, phone: order.shipping_address?.phone ?? undefined, postal_code: order.shipping_address?.postal_code, city: order.shipping_address?.city, country_code: order.shipping_address?.country_code }
     const items = (order.items ?? []).map((i: any) => ({ sku: i.variant_sku, qty: Number(i.quantity), unit_minor: Math.round(Number(i.unit_price) * 100) }))

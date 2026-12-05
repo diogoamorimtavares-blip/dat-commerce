@@ -8,7 +8,8 @@ const redisUrl = process.env.NODE_ENV === 'test' ? undefined : process.env.REDIS
 const paymentProviders: any[] = []
 if (process.env.STRIPE_API_KEY) {
   paymentProviders.push({
-    resolve: '@medusajs/payment-stripe',
+    // stock @medusajs/payment-stripe card provider + DR refund bookkeeping / off_session default (src/modules/payment-stripe-dr)
+    resolve: './src/modules/payment-stripe-dr',
     id: 'stripe',
     options: {
       apiKey: process.env.STRIPE_API_KEY,
@@ -26,7 +27,7 @@ if (process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET) {
     options: {
       clientId: process.env.PAYPAL_CLIENT_ID,
       clientSecret: process.env.PAYPAL_CLIENT_SECRET,
-      env: process.env.PAYPAL_ENV || 'sandbox',
+      env: process.env.PAYPAL_ENV || 'sandbox', // 'live' switches to api-m.paypal.com
     },
   })
 }

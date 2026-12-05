@@ -19,7 +19,7 @@ readkv "$BASE"; readkv "$SD/$ENVN.env"
 # Overlay files: staging reads secrets/<name> (historical); any other env reads ONLY secrets/<name>.<env>, so staging/test keys can never leak into production.
 SFX=""; [ "$ENVN" = staging ] || SFX=".$ENVN"
 for pair in STRIPE_API_KEY:stripe_secret_key STRIPE_WEBHOOK_SECRET:stripe_webhook_secret STRIPE_PUBLISHABLE_KEY:stripe_publishable_key \
-  PAYPAL_CLIENT_ID:paypal_client_id PAYPAL_CLIENT_SECRET:paypal_client_secret \
+  PAYPAL_CLIENT_ID:paypal_client_id PAYPAL_CLIENT_SECRET:paypal_client_secret PAYPAL_WEBHOOK_ID:paypal_webhook_id \
   AIRWALLEX_CLIENT_ID:airwallex_client_id AIRWALLEX_API_KEY:airwallex_api_key AIRWALLEX_WEBHOOK_SECRET:airwallex_webhook_secret DR_BFF_SECRET:dr_bff_secret SUPPLY_INGEST_SECRET:supply_ingest_secret SUPPLY_CALLBACK_SECRET:supply_callback_secret \
   KLAVIYO_PRIVATE_KEY:klaviyo_private_key META_CAPI_TOKEN:meta_capi_token SENTRY_DSN:sentry_dsn \
   JWT_SECRET:jwt_secret COOKIE_SECRET:cookie_secret POSTGRES_PASSWORD:postgres_password REDIS_PASSWORD:redis_password; do

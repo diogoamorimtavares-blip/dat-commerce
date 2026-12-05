@@ -6,9 +6,11 @@ import { SKU_SUPPLY_DAYS, type OfferVersion } from '../../contracts/offer'
 import type { Address } from '../../contracts/store-api'
 import { DEFAULT_BRAND, brandDisplayId } from './brand'
 import { chargeOffSession } from './charger'
-import { paypalApi } from './paypal'
+import { paypalApi, paypalVaultFromSetupToken } from './paypal'
 import { awxCreateIntent } from './airwallex'
 import { emitLifecycle } from './events'
+import { gatewayFor, stripeClient } from './payments/gateway'
+import { recordOrderCharge } from './payments/record'
 import { sellerEntity } from './entities'
 import { DrError, addDays, allocateLines, vatIncluded } from './offers'
 import { vatRate } from './brand'
@@ -19,8 +21,10 @@ export const MAX_PAUSE_DAYS = 90
 const SAVE_DISCOUNT_PERCENT = () => Number(process.env.SAVE_DISCOUNT_PERCENT ?? 10)
 
 // ---------- creation ----------
+const idOf = (x: any): string => (x == null ? '' : typeof x === 'string' ? x : x.id ?? '')
 export function vaultRef(provider: string, session: any, dr: any, cartId: string): { ref: string; customer?: string } {
-  if (provider === 'stripe') return { ref: `${session?.customer ?? ''}|${session?.payment_method ?? ''}`, customer: session?.customer }
+  // Stripe session data is the PaymentIntent; after authorization Medusa stores it with payment_method EXPANDED (object).
+  if (provider === 'stripe') return { ref: `${idOf(session?.customer)}|${idOf(session?.payment_method)}`, customer: idOf(session?.customer) || undefined }
   if (provider === 'paypal') return { ref: `vault:${session?.vault_id ?? ''}` }
   if (provider === 'airwallex') return { ref: `awx:${session?.customer_id ?? ''}|${session?.consent_id ?? ''}`, customer: session?.customer_id }
   return { ref: `manual_test:${dr.test_vault ?? 'ok'}:${cartId}` }
@@ -162,9 +166,9 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
     }
     case 'update_payment_method': {
       active()
-      const ref = cmd.provider_setup_ref
-      if (!ref) throw new DrError('invalid_payment_method', 'provider_setup_ref required')
+      const ref = await normalizeSetupRef(sub, cmd.provider_setup_ref)
       const patch: any = { payment_method_ref: ref, failed_attempts: 0, first_failed_at: null }
+      if (sub.payment_action) { await cancelPendingIntent(sub); patch.payment_action = null } // the new method replaces the one awaiting SCA
       if (sub.status === 'past_due') { patch.status = 'active'; patch.next_charge_at = now }
       const out = await upd(patch)
       if (sub.status === 'past_due') await ev('Payment Recovered')
@@ -202,6 +206,23 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
     }
   }
   throw new DrError('unknown_command', 'unknown command')
+}
+
+/** The portal sends what the provider's setup flow returned; store it in the charger's ref format. */
+export async function normalizeSetupRef(sub: any, raw: string): Promise<string> {
+  const ref = String(raw ?? '').trim()
+  if (!ref) throw new DrError('invalid_payment_method', 'provider_setup_ref required')
+  if (sub.payment_provider === 'stripe' && /^pm_/.test(ref)) {
+    // Stripe SetupIntent result is a bare pm_…: it is attached to the subscription's customer (setup ran on that customer)
+    const customer = sub.provider_customer_ref || String(sub.payment_method_ref ?? '').split('|')[0]
+    if (!customer) throw new DrError('invalid_payment_method', 'no Stripe customer on this subscription', 409)
+    return `${customer}|${ref}`
+  }
+  if (sub.payment_provider === 'stripe' && !/^cus_[^|]+\|pm_/.test(ref)) throw new DrError('invalid_payment_method', 'expected a Stripe payment method (pm_…)')
+  if (sub.payment_provider === 'paypal' && !ref.startsWith('vault:')) {
+    return paypalVaultFromSetupToken(ref.replace(/^setup_token:/, ''))
+  }
+  return ref
 }
 
 export function saveOffersFor(sub: any, reason?: CancelReason): SaveOffer[] {
@@ -260,20 +281,26 @@ export async function renewOne(container: any, sub: any, now: Date): Promise<{ o
   const s = svc(container)
   const idx = sub.renewal_index + 1
   if (sub.status === 'past_due' && sub.failed_attempts > DUNNING_RETRY_DAYS.length) {
-    await s.updateDrSubscriptions({ id: sub.id, status: 'cancelled', cancelled_at: now, cancel_reason: 'other', next_charge_at: null })
+    if (sub.payment_action) await cancelPendingIntent(sub)
+    await s.updateDrSubscriptions({ id: sub.id, status: 'cancelled', cancelled_at: now, cancel_reason: 'other', next_charge_at: null, payment_action: null })
     await lifecycle(container, sub, 'Subscription Cancelled', { cancel_reason: 'payment_failed' })
     return { outcome: 'cancelled' }
+  }
+  // An earlier attempt needed customer authentication: if the customer completed it, that IS this renewal (never charge twice);
+  // otherwise void it before a fresh attempt so a late authentication cannot double-charge.
+  if (sub.payment_action?.intent_id) {
+    const done = await completeRenewalFromIntent(container, sub.id, sub.payment_action.intent_id, now)
+    if (done.status === 'completed') return { outcome: 'charged', order_id: done.order_id }
+    await cancelPendingIntent(sub)
+    sub = { ...sub, payment_action: null }
   }
   const discount = sub.next_discount_percent ? Math.round((sub.renewal_price_minor * sub.next_discount_percent) / 100) : 0
   const amount = sub.renewal_price_minor - discount + sub.shipping_minor
   const key = `renewal:${sub.id}:${idx}:${sub.failed_attempts}`
-  const r = await chargeOffSession({ provider: sub.payment_provider, payment_method_ref: sub.payment_method_ref, amount_minor: amount, currency: 'EUR', email: sub.email, idempotency_key: key, description: `Ritora renewal ${idx}` })
+  const r = await chargeOffSession({ provider: sub.payment_provider, payment_method_ref: sub.payment_method_ref, amount_minor: amount, currency: 'EUR', email: sub.email, idempotency_key: key, description: `Ritora renewal ${idx}`,
+    metadata: { dr_kind: 'renewal', subscription_id: sub.id, renewal_index: String(idx), ...(sub.test ? { test: 'true' } : {}), ...(sub.controlled_test ? { controlled_test: 'true' } : {}) } })
   if (r.ok) {
-    const order = await createRenewalOrder(container, sub, idx, amount - sub.shipping_minor, r.reference!, now)
-    const wasPastDue = sub.status === 'past_due'
-    await s.updateDrSubscriptions({ id: sub.id, status: 'active', renewal_index: idx, failed_attempts: 0, first_failed_at: null, next_charge_at: addDays(now, sub.cadence_days), next_discount_percent: null, skipped_next: false, paused_until: null })
-    if (wasPastDue) await lifecycle(container, sub, 'Payment Recovered', { order_id: order.id, renewal_index: idx })
-    await lifecycle(container, sub, 'Renewal Succeeded', { order_id: order.id, value_minor: amount, renewal_index: idx, items: sub.items.map((i: any) => ({ sku: i.sku, qty: i.qty, unit_minor: 0 })) })
+    const order = await applyRenewalSuccess(container, sub, idx, amount, r, now)
     return { outcome: 'charged', order_id: order.id }
   }
   // dunning
@@ -283,11 +310,75 @@ export async function renewOne(container: any, sub: any, now: Date): Promise<{ o
   // retries at +1d,+3d,+7d after each failure; after the last retry fails, grace until first failure + 14d, then cancel.
   const retryDays = DUNNING_RETRY_DAYS[attempts - 1]
   const nextAt = retryDays !== undefined ? addDays(now, retryDays) : addDays(firstFailed, DUNNING_CANCEL_AFTER_DAYS)
-  await s.updateDrSubscriptions({ id: sub.id, status: 'past_due', failed_attempts: attempts, first_failed_at: firstFailed, next_charge_at: nextAt })
+  const patch: Record<string, unknown> = { id: sub.id, status: 'past_due', failed_attempts: attempts, first_failed_at: firstFailed, next_charge_at: nextAt }
+  if (r.requires_action && r.intent_id) {
+    // SCA on a merchant-initiated renewal: keep the intent for the customer to confirm on-session; dunning continues meanwhile.
+    patch.payment_action = { provider: sub.payment_provider, intent_id: r.intent_id, amount_minor: amount, goods_minor: amount - sub.shipping_minor, renewal_index: idx, created_at: now.toISOString() }
+  }
+  await s.updateDrSubscriptions(patch)
+  if (patch.payment_action) {
+    await lifecycle(container, sub, 'Payment Action Required', { action_url: paymentActionUrl(sub), renewal_index: idx, value_minor: amount, payment_provider: sub.payment_provider,
+      failure: { code: r.error_code ?? 'authentication_required', attempt: attempts, involuntary: true }, next_charge_at: nextAt.toISOString() })
+  }
   return { outcome: 'failed' }
 }
 
-export async function createRenewalOrder(container: any, sub: any, idx: number, goodsMinor: number, reference: string, now: Date, metaExtra: Record<string, unknown> = {}) {
+/** Customer-facing page where a pending renewal is authenticated (email hook). DR_PAYMENT_ACTION_URL supports {subscription_id} and {market}. */
+export function paymentActionUrl(sub: { id: string; market?: string }): string {
+  const tpl = process.env.DR_PAYMENT_ACTION_URL || 'https://ritora.shop/{market}/account/?payment_action={subscription_id}'
+  return tpl.replace('{subscription_id}', encodeURIComponent(sub.id)).replace('{market}', encodeURIComponent(sub.market ?? 'es'))
+}
+
+async function cancelPendingIntent(sub: any) {
+  const a = sub.payment_action
+  if (!a?.intent_id) return
+  try {
+    if (a.provider === 'stripe') {
+      await (await stripeClient()).paymentIntents.cancel(a.intent_id).catch((e: any) => { if (!/canceled|succeeded/i.test(String(e?.message))) throw e })
+    }
+  } catch (e: any) { console.warn('[dunning] could not cancel pending intent', a.intent_id, e?.message) }
+}
+
+/** Success bookkeeping shared by the scheduler charge and the SCA recovery path. */
+async function applyRenewalSuccess(container: any, sub: any, idx: number, amount: number, r: { reference?: string; charge_id?: string | null; fee_minor?: number | null; net_minor?: number | null; balance_transaction_id?: string | null }, now: Date) {
+  const s = svc(container)
+  const order = await createRenewalOrder(container, sub, idx, amount - sub.shipping_minor, r.reference!, now, {}, r)
+  const wasPastDue = sub.status === 'past_due'
+  await s.updateDrSubscriptions({ id: sub.id, status: 'active', renewal_index: idx, failed_attempts: 0, first_failed_at: null, next_charge_at: addDays(now, sub.cadence_days), next_discount_percent: null, skipped_next: false, paused_until: null, payment_action: null })
+  if (wasPastDue) await lifecycle(container, sub, 'Payment Recovered', { order_id: order.id, renewal_index: idx })
+  await lifecycle(container, sub, 'Renewal Succeeded', { order_id: order.id, value_minor: amount, renewal_index: idx, items: sub.items.map((i: any) => ({ sku: i.sku, qty: i.qty, unit_minor: 0 })) })
+  return order
+}
+
+/**
+ * A renewal intent that needed SCA was confirmed by the customer (portal complete call, the provider webhook, or the next
+ * dunning tick). Idempotent and race-safe: only the caller that still sees the matching payment_action creates the order.
+ */
+export async function completeRenewalFromIntent(container: any, subscriptionId: string, intentId: string, now = new Date()): Promise<{ status: 'completed' | 'requires_action' | 'noop'; order_id?: string }> {
+  const locking = container.resolve(Modules.LOCKING)
+  return locking.execute(`dr:renewal:${subscriptionId}`, async () => {
+    const [sub] = await svc(container).listDrSubscriptions({ id: subscriptionId })
+    const a = sub?.payment_action
+    if (!sub || !a || a.intent_id !== intentId) return { status: 'noop' as const }
+    const it = await gatewayFor(a.provider).retrieveIntent!(intentId)
+    if (it.status !== 'succeeded') return { status: 'requires_action' as const }
+    const amount = Number(a.amount_minor)
+    const f = it.financials
+    const order = await applyRenewalSuccess(container, sub, Number(a.renewal_index), amount, { reference: intentId, charge_id: f?.charge_id ?? null, fee_minor: f?.fee_minor ?? null, net_minor: f?.net_minor ?? null, balance_transaction_id: f?.balance_transaction_id ?? null }, now)
+    return { status: 'completed' as const, order_id: order.id }
+  })
+}
+
+/** GET /store/dr/subscriptions/:id/payment-action — what the browser needs to authenticate the pending renewal. */
+export async function paymentActionFor(sub: any) {
+  const a = sub.payment_action
+  if (!a?.intent_id) throw new DrError('no_payment_action', 'no payment awaiting authentication', 404)
+  const it = await gatewayFor(a.provider).retrieveIntent!(a.intent_id)
+  if (!it.client_secret) throw new DrError('no_payment_action', 'intent unavailable', 404)
+  return { provider: a.provider, client_secret: it.client_secret, payment_method: it.payment_method, publishable_key: process.env.STRIPE_PUBLISHABLE_KEY || undefined, amount_minor: Number(a.amount_minor), currency: 'EUR' as const, renewal_index: Number(a.renewal_index), status: it.status }
+}
+
+export async function createRenewalOrder(container: any, sub: any, idx: number, goodsMinor: number, reference: string, now: Date, metaExtra: Record<string, unknown> = {}, charge: { charge_id?: string | null; fee_minor?: number | null; net_minor?: number | null; balance_transaction_id?: string | null } = {}) {
   const query = container.resolve(ContainerRegistrationKeys.QUERY)
   const regions = await container.resolve(Modules.REGION).listRegions({})
   const region = regions.find((r: any) => r.metadata?.market === sub.market)
@@ -315,6 +406,11 @@ export async function createRenewalOrder(container: any, sub: any, idx: number, 
   }
   // flags also top-level on the order (cheap purge/list + fulfilment guard); renewals of test subscriptions stay test
   await container.resolve(Modules.ORDER).updateOrders(order.id, { metadata: { ...(sub.test ? { test: true } : {}), ...(sub.controlled_test ? { controlled_test: true } : {}), dr: meta } })
+  await recordOrderCharge(container, {
+    order_id: order.id, provider: sub.payment_provider, amount_minor: total, payment_id: reference, charge_id: charge.charge_id ?? null, fee_minor: charge.fee_minor ?? null,
+    net_minor: charge.net_minor ?? null, balance_transaction_id: charge.balance_transaction_id ?? null, subscription_id: (meta as any).subscription_id ?? null,
+    seller_entity: meta.seller_entity ?? null, test: !!sub.test, controlled_test: !!sub.controlled_test, occurred_at: now, kind_detail: (meta as any).post_purchase ? 'post_purchase' : 'renewal',
+  })
   return { ...order, metadata: { dr: meta } }
 }
 
@@ -324,12 +420,11 @@ export async function paymentMethodSetup(container: any, sub: any) {
   if (sub.payment_provider === 'stripe') {
     const key = process.env.STRIPE_API_KEY
     if (!key) throw new DrError('provider_not_configured', 'Stripe is not configured', 503)
-    const { default: Stripe } = await import('stripe')
-    const stripe = new Stripe(key)
+    const stripe = await stripeClient()
     let customer = sub.provider_customer_ref || String(sub.payment_method_ref).split('|')[0]
     if (!customer) customer = (await stripe.customers.create({ email: sub.email, metadata: { subscription_id: sub.id } })).id
     const si = await stripe.setupIntents.create({ customer, usage: 'off_session', automatic_payment_methods: { enabled: true } })
-    return { provider: 'stripe', client_secret: si.client_secret ?? undefined }
+    return { provider: 'stripe', client_secret: si.client_secret ?? undefined, publishable_key: process.env.STRIPE_PUBLISHABLE_KEY || undefined }
   }
   if (sub.payment_provider === 'paypal') {
     const t = await paypalApi('/v3/vault/setup-tokens', { method: 'POST', body: { payment_source: { paypal: { usage_type: 'MERCHANT', usage_pattern: 'SUBSCRIPTION_POSTPAID', experience_context: { return_url: process.env.PAYPAL_RETURN_URL ?? 'https://ritora.shop/account', cancel_url: process.env.PAYPAL_RETURN_URL ?? 'https://ritora.shop/account' } } } } })

@@ -10,6 +10,11 @@ export type LifecycleEventName =
   | 'Subscription Started' | 'Renewal Upcoming' | 'Renewal Succeeded' | 'Payment Failed' | 'Payment Recovered'
   | 'Subscription Skipped' | 'Subscription Paused' | 'Subscription Resumed' | 'Subscription Cancelled'
   | 'Subscription Reactivated' | 'Product Swapped' | 'Save Offer Accepted' | 'Post Purchase Accepted'
+  /** Payments stream. 'Refund Issued': every provider refund (full or partial) exactly once, keyed `refund:<provider refund id>`
+   *  whether it was issued from the Medusa admin, POST /admin/dr/orders/:id/refunds or the provider dashboard (webhook).
+   *  'Payment Action Required': an off-session renewal needs the customer to authenticate (SCA) — email hook with action_url.
+   *  'Dispute Opened': a chargeback / dispute was opened at the provider. */
+  | 'Refund Issued' | 'Payment Action Required' | 'Dispute Opened'
 
 export interface LifecycleEvent {
   event_id: string                 // uuid; Order Placed reuses the checkout's purchase event_id
@@ -37,6 +42,14 @@ export interface LifecycleEvent {
   /** ISO. On 'Subscription Resumed' (manual resume => now+1d), 'Subscription Paused', 'Renewal Upcoming'. */
   next_charge_at?: string
   attribution_id?: string
+  /** Provider that moved the money (payments events). */
+  payment_provider?: 'stripe' | 'paypal' | 'airwallex' | 'manual_test'
+  /** 'Refund Issued': value_minor = refund amount (positive). */
+  refund?: { refund_id: string; amount_minor: number; reason?: string; full: boolean; source: 'admin' | 'medusa_admin' | 'webhook' }
+  /** 'Dispute Opened'. */
+  dispute?: { dispute_id: string; amount_minor: number; reason?: string; status?: string }
+  /** 'Payment Action Required': where the customer authenticates the pending renewal (DR_PAYMENT_ACTION_URL). */
+  action_url?: string
   /** Required on 'Checkout Started' and 'Order Placed' (analytics attributes one-time orders too). */
   attribution?: import('./attribution').AttributionRecord
   experiment?: import('./attribution').ExperimentContext

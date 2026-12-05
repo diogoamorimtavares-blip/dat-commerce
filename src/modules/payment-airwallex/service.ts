@@ -11,6 +11,8 @@ import { awx, awxCreateCustomer, awxCreateIntent, verifyAirwallexWebhook } from 
  * Subscription carts (data.vault = true) get an Airwallex customer; the browser confirms the intent with
  * payment_consent {next_triggered_by:'merchant', merchant_trigger_reason:'scheduled'} so renewals can run merchant-initiated.
  * Registered only when AIRWALLEX_CLIENT_ID + AIRWALLEX_API_KEY are set (demo environment unless AIRWALLEX_ENV=prod).
+ * Webhook: /hooks/payment/airwallex_airwallex, HMAC-verified with AIRWALLEX_WEBHOOK_SECRET. Refund / dispute / settlement
+ * events are handled by the DR payments layer (src/lib/payments/webhooks.ts) on the same delivery.
  */
 class AirwallexProviderService extends AbstractPaymentProvider<Record<string, unknown>> {
   static identifier = 'airwallex'
@@ -57,8 +59,11 @@ class AirwallexProviderService extends AbstractPaymentProvider<Record<string, un
   async refundPayment(input: RefundPaymentInput): Promise<RefundPaymentOutput> {
     const d: any = input.data
     if (!d?.intent_id) throw new MedusaError(MedusaError.Types.INVALID_DATA, 'no Airwallex intent to refund')
-    await awx('/pa/refunds/create', { request_id: `refund:${d.intent_id}:${input.amount}`, payment_intent_id: d.intent_id, amount: Number(input.amount), reason: 'requested_by_customer' })
-    return { data: input.data }
+    const medusaRefundId = (input.context as any)?.idempotency_key
+    const r = await awx('/pa/refunds/create', { request_id: medusaRefundId ? `refund:${medusaRefundId}` : `refund:${d.intent_id}:${input.amount}`, payment_intent_id: d.intent_id, amount: Number(input.amount), reason: 'requested_by_customer' })
+    const entry = { medusa_refund_id: medusaRefundId ?? null, provider_refund_id: r.id, amount_minor: Math.round(Number(r.amount ?? input.amount) * 100), status: String(r.status ?? 'RECEIVED').toLowerCase() }
+    const prior = (d.dr_refunds ?? []).filter((x: any) => x.provider_refund_id !== r.id)
+    return { data: { ...d, dr_refunds: [...prior, entry] } }
   }
   async getPaymentStatus(input: GetPaymentStatusInput): Promise<GetPaymentStatusOutput> {
     const s = (input.data as any)?.awx_status

@@ -96,7 +96,8 @@ export interface InitPaymentRequest {
 }
 export interface InitPaymentResponse {
   provider: PaymentProviderId
-  /** Stripe: PaymentIntent client_secret (setup_future_usage=off_session when subscription) */
+  /** Stripe: PaymentIntent client_secret. ALWAYS setup_future_usage=off_session (renewals + one-click post-purchase; the Payment Element
+   *  is mounted with setupFutureUsage:'off_session' and Stripe rejects a mismatch). Cards, Apple Pay, Google Pay via automatic_payment_methods. */
   client_secret?: string
   /** PayPal: order id (vaulted when subscription) */
   paypal_order_id?: string
@@ -116,6 +117,9 @@ export interface CompleteResponse {
   order_display_id?: string       // brand-namespaced, e.g. RIT-10023
   subscription_id?: string
   next_action_url?: string
+  /** status 'requires_action' on Stripe: the PaymentIntent still needs 3DS / SCA — the browser runs
+   *  stripe.handleNextAction({ clientSecret }) and calls complete again (the payment_intent.succeeded webhook also completes it). */
+  client_secret?: string
   /** Where the storefront sends the buyer after success: DR_CHECKOUT_SUCCESS_URL + `?session_token=<session_id>` (same token the BFF already holds). */
   success_url?: string
   purchase_event_id?: string      // `purchase:<order_id>` — the browser Purchase pixel reuses it as event_id (server CAPI Purchase has the same id)

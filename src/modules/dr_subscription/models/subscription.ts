@@ -41,5 +41,6 @@ const DrSubscription = model.define('dr_subscription', {
   cancelled_at: model.dateTime().nullable(),
   cancel_reason: model.text().nullable(),
   last_reminder_for: model.dateTime().nullable(),
+  payment_action: model.json().nullable(), // renewal needing customer authentication: {provider, intent_id, amount_minor, renewal_index, goods_minor, created_at}
 })
 export default DrSubscription
