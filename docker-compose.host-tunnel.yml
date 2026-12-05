@@ -1,0 +1,5 @@
+# Host-tunnel ingress: cloudflared runs on the host (systemd) and targets http://127.0.0.1:9000.
+# Loopback only; never publishes on a public interface. DC_HOST_PORT overrides the host port (local proof).
+services:
+  server:
+    ports: ["127.0.0.1:${DC_HOST_PORT:-9000}:9000"]

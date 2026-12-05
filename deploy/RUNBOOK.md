@@ -1,30 +1,19 @@
-# DAT Commerce VPS runbook (1 page)
+# DAT Commerce VPS runbook (staging, as built)
 
-Box: Hetzner CPX32, 4 vCPU / 8 GB, Ubuntu 24.04. Layout: `/opt/dat-commerce/{repo,env,state}`, secrets in `env/*.env` (0640 root:datcommerce) and `/etc/dat-commerce/ops.env`. No ports are published; ingress is Cloudflare Tunnel (outbound only). ufw denies all inbound except SSH.
+Box: Hetzner CPX32, Ubuntu 26.04, root. Layout: `/opt/dat-commerce/{app,env,secrets,state}`. Repo = `$DC_REPO_DIR` (default `/opt/dat-commerce/app`, read-only deploy key). Everything runs as root.
 
-## First deploy (staging)
-1. `git clone <repo-url> /opt/dat-commerce/repo && cd /opt/dat-commerce/repo && git checkout <sha>`
-2. `sudo bash deploy/bootstrap-vps.sh` (idempotent: docker, ufw, fail2ban, swap, user, env files with generated secrets, systemd health timer). After confirming key login works: `HARDEN_SSH=1 sudo -E bash deploy/bootstrap-vps.sh`.
-3. Cloudflare Zero Trust, Networks, Tunnels: create tunnel `commerce-staging`; copy token to `TUNNEL_TOKEN` in `env/staging.env`. Public hostnames (service `http://server:9000`): `commerce-stg.<domain>` (API: /store, /hooks) and `commerce-stg-admin.<domain>` (admin). DNS CNAMEs are created automatically.
-4. Access: self-hosted application on `commerce-stg-admin.<domain>`, policy = owner emails. On the API host add a WAF rule blocking paths starting `/app` and `/admin`.
-5. Edit `env/staging.env`: `MEDUSA_BACKEND_URL` (the admin host), CORS values, Stripe TEST key + webhook secret, PayPal sandbox, Shopify (leave `SHOPIFY_BRIDGE_MODE=dry_run`), Klaviyo, Meta, optional `SENTRY_DSN`.
-6. Deploy: `sudo -u datcommerce /opt/dat-commerce/repo/deploy/deploy.sh staging <sha>` (build, pre-dump, migrate one-off, swap, health gate, auto rollback). Then seed: `sudo -u datcommerce docker compose -p dc-staging --env-file env/staging.env -f repo/docker-compose.prod.yml --profile tools run --rm migrate npx medusa exec ./seed/ritora.js`; create admin user: `... run --rm migrate npx medusa user -e <email> -p <pw>`.
-7. Check: `curl https://commerce-stg.<domain>/health` returns OK.
+Ingress: the HOST systemd service `cloudflared` (tunnel dat-commerce-staging, medusa-staging.datops.dev -> http://127.0.0.1:9000). Cloudflare Access protects `/app*` and `/admin*`. No tunnel container. `env/staging.env` has `DC_INGRESS=host-tunnel`, which adds `docker-compose.host-tunnel.yml` (server published on 127.0.0.1:9000 only). Nothing else is published.
 
-## Secrets to collect
-Stripe test secret key + webhook secret + publishable key; PayPal sandbox client id/secret; Shopify store domain + Admin token (only when bridge goes live); Klaviyo private key; Meta pixel id + CAPI token; Cloudflare tunnel token; R2 access key/secret + account id + bucket (`dat-backups`, prefix `commerce/`); age public key(s); Telegram bot token + chat id; healthchecks.io ping URLs (backup, drill, uptime).
+Secrets: `/opt/dat-commerce/secrets/staging.env` (KEY=value, 0600; the primary file) plus optional per-file overlay `secrets/<name>` (stripe_secret_key, stripe_webhook_secret, paypal_client_id, ...). `deploy/gen-secrets.sh` appends missing POSTGRES_PASSWORD/REDIS_PASSWORD/JWT_SECRET/COOKIE_SECRET (never overwrites) and creates `secrets/admin_password`. `deploy/render-env.sh` merges env/staging.env + secrets into `state/staging/runtime.env` each deploy. With no Stripe/PayPal keys the app uses manual_test payments; Shopify bridge stays dry_run.
+
+## Deploy
+`bash deploy/deploy.sh staging <ref>`: fetch, build image, migrate (one-off), swap server+worker, health gate, auto rollback, seed ONLY if the DB has 0 regions (`DC_SEED=0` disables). Admin: `bash deploy/create-admin.sh staging dtavares@dat.supply` (password from `secrets/admin_password`, never printed).
 
 ## Backups
-Fill `/etc/dat-commerce/ops.env` and put the age PUBLIC key in `/etc/dat-commerce/age-recipients.txt` (private key stays offline). Then `systemctl enable --now dat-commerce-backup@staging.timer` (02:40 UTC) and `dat-commerce-drill@staging.timer` (Sun 04:20; needs an age identity at `/etc/dat-commerce/age-drill-identity.txt`, preferably a separate drill-only key listed as a second recipient). Test now: `sudo -u datcommerce systemctl start dat-commerce-backup@staging` and the same for drill; the drill restores into a throwaway network-less container and compares row counts. Health + disk (85%) check runs every 5 min (Telegram on failure).
+`systemctl enable --now dat-commerce-backup@staging.timer` (02:40 UTC): local pg_dump in `/var/backups/dat-commerce/staging/<day>/`, 7-day retention. If `/etc/dat-commerce/age-recipients.txt` has an age1 key the dump is encrypted; if R2_* are set in `/etc/dat-commerce/ops.env` (requires age) it is also uploaded. Telegram/heartbeats optional.
 
 ## Rollback
-Automatic if the health gate fails. Manual: `echo <old-sha> > state/staging/current_tag` then `IMAGE_TAG=<old-sha> docker compose -p dc-staging --env-file env/staging.env -f repo/docker-compose.prod.yml up -d server worker` (image `dat-commerce:<sha>` stays on the box). Migrations are forward-only: write them expand/contract. Pre-deploy dumps are in `state/predeploy/` (last 5).
+Automatic on failed health gate. Manual: `IMAGE_TAG=<old-sha> docker compose -p dc-staging --env-file state/staging/runtime.env -f app/docker-compose.prod.yml -f app/docker-compose.host-tunnel.yml up -d server worker`. Migrations are forward-only. Pre-deploy dumps: `state/predeploy/`.
 
-## Restore (disaster)
-`rclone copy :s3:dat-backups/commerce/staging/<day>/db.dump.age .` (R2 env vars), `age -d -i identity.txt db.dump.age | docker compose ... exec -T postgres pg_restore -U medusa -d medusa --clean --if-exists --no-owner`, then redeploy.
-
-## CI
-`ci.yml` (tsc, unit tests, docker build, shellcheck, compose config). `deploy-staging.yml` is manual dispatch over SSH using a forced-command key (`deploy/ssh-forced.sh`, only runs deploy.sh staging <ref>); VPS also needs a read-only GitHub deploy key to fetch.
-
-## Domains
-Use a neutral multi-brand host per environment (`commerce-stg.<group-domain>`, `commerce.<group-domain>`), not `commerce-api.ritora.shop`. Ritora storefront calls it server-side via its BFF, so browser CORS is only `STORE_CORS=https://ritora.shop` (add each future brand origin plus its own publishable key bound to its sales channel). Brand-neutral host avoids re-platforming webhooks/Stripe endpoints when brand 2 arrives.
+## Restore
+`pg_restore -U medusa -d medusa --clean --if-exists --no-owner` into the postgres container from a dump (decrypt with `age -d` first when encrypted), then redeploy.

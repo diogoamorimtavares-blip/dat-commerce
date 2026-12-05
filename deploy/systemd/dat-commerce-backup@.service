@@ -4,7 +4,7 @@ After=docker.service network-online.target
 OnFailure=dat-commerce-alert@%n.service
 [Service]
 Type=oneshot
-User=datcommerce
+User=root
 Environment=DC_ROOT=/opt/dat-commerce
 ExecStart=/opt/dat-commerce/repo/scripts/ops/backup-db.sh %i
 TimeoutStartSec=2h

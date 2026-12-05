@@ -2,6 +2,6 @@
 Description=DAT Commerce health + disk check
 [Service]
 Type=oneshot
-User=datcommerce
+User=root
 Environment=DC_ROOT=/opt/dat-commerce
 ExecStart=/opt/dat-commerce/repo/scripts/ops/healthcheck.sh
