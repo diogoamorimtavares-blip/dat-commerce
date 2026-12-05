@@ -7,6 +7,7 @@
     "build": "medusa build",
     "seed": "medusa exec ./seed/ritora.ts",
     "seed:images": "medusa exec ./seed/images.ts",
+    "seed:promotions": "medusa exec ./scripts/seed-promotions.ts",
     "test-orders": "medusa exec ./scripts/test-orders.ts",
     "reporting-keys": "medusa exec ./scripts/reporting-keys.ts",
     "start": "medusa start",

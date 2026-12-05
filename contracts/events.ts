@@ -26,8 +26,11 @@ export interface LifecycleEvent {
   customer: { id: string; email: string; marketing_consent: boolean; first_name?: string; last_name?: string; phone?: string; postal_code?: string; city?: string; country_code?: string }
   order_id?: string
   subscription_id?: string
-  value_minor?: number
+  value_minor?: number             // Order Placed / renewals: the amount actually CHARGED (after promotions)
   currency?: 'EUR'
+  /** Order Placed: Medusa promotion discount on this order and the codes applied (customer code + automatic). */
+  discount_minor?: number
+  promo_codes?: string[]
   items?: { sku: string; qty: number; unit_minor: number }[]
   offer?: { offer_id: string; version: number; tier_id: string; purchase: 'subscription' | 'one_time' }
   renewal_index?: number           // 0 = first order, 1 = first renewal …
@@ -48,6 +51,8 @@ export interface LifecycleEvent {
   refund?: { refund_id: string; amount_minor: number; reason?: string; full: boolean; source: 'admin' | 'medusa_admin' | 'webhook' }
   /** 'Dispute Opened'. */
   dispute?: { dispute_id: string; amount_minor: number; reason?: string; status?: string }
+  /** 'Order Fulfilled': carrier tracking from the Supply shipment notice, when it has it. */
+  tracking?: { url?: string; number?: string; carrier?: string }
   /** 'Payment Action Required': where the customer authenticates the pending renewal (DR_PAYMENT_ACTION_URL). */
   action_url?: string
   /** Required on 'Checkout Started' and 'Order Placed' (analytics attributes one-time orders too). */

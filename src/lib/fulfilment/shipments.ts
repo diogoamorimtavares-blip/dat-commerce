@@ -35,3 +35,13 @@ export function applyShipmentNotice(metadata: Record<string, any> | null | undef
   const newlyShipped = n.status !== 'cancelled' && (!prev || prev.status === 'cancelled')
   return { metadata: { ...(metadata ?? {}), fulfilment: ful }, changed: true, newlyShipped }
 }
+
+/** 'Order Fulfilled' tracking fields from a shipment notice — only what Supply actually sent (first tracking number). */
+export function trackingOf(n: Pick<ShipmentNotice, 'tracking_url' | 'tracking_numbers' | 'carrier'>): { url?: string; number?: string; carrier?: string } | undefined {
+  const t = {
+    ...(n.tracking_url ? { url: n.tracking_url } : {}),
+    ...(n.tracking_numbers?.find(Boolean) ? { number: n.tracking_numbers.find(Boolean) } : {}),
+    ...(n.carrier ? { carrier: n.carrier } : {}),
+  }
+  return Object.keys(t).length ? t : undefined
+}
