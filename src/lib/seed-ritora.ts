@@ -8,10 +8,15 @@ import {
   updateStoresWorkflow,
 } from '@medusajs/medusa/core-flows'
 import { validateOffer, type OfferVersion } from '../../contracts/offer'
+import { validateFunnel, type FunnelVersion } from '../../contracts/funnel'
 import { BRANDS, vatRate } from './brand'
 
 const brand = BRANDS.ritora
 const log = (m: string) => console.log(`[seed:ritora] ${m}`)
+
+export function loadFunnels(): FunnelVersion[] {
+  return (JSON.parse(readFileSync(path.join(process.cwd(), 'contracts', 'provisional-funnels.json'), 'utf8')) as { funnels: FunnelVersion[] }).funnels
+}
 
 export function loadOffers(): OfferVersion[] {
   const file = path.join(process.cwd(), 'contracts', 'provisional-offers.json')
@@ -43,6 +48,12 @@ export async function seedRitora(container: any) {
     const [ex] = await offerSvc.listOfferVersionRecords({ offer_id: o.offer_id, version: o.version })
     if (ex) await offerSvc.updateOfferVersionRecords({ id: ex.id, status: o.status, brand: o.brand, data: o })
     else await offerSvc.createOfferVersionRecords({ offer_id: o.offer_id, version: o.version, status: o.status, brand: o.brand, data: o })
+  }
+  // funnels: seed only when the funnel has no stored version, so edits made via /admin/dr/funnels are never overwritten
+  for (const f of loadFunnels()) {
+    const errs = validateFunnel(f); if (errs.length) throw new Error(`invalid funnel: ${errs.join('; ')}`)
+    const [ex] = await offerSvc.listFunnelVersionRecords({ funnel_id: f.funnel_id })
+    if (!ex) await offerSvc.createFunnelVersionRecords({ funnel_id: f.funnel_id, version: f.version, status: f.status, brand: f.brand, data: f })
   }
   log(`offers upserted: ${offers.map(o => `${o.offer_id}@${o.version}`).join(', ')}`)
 

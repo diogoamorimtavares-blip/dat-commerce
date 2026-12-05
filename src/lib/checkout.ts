@@ -14,6 +14,7 @@ import { DrError, addDays, allocateLines, pickOfferVersion, resolveTerms, vatInc
 import { emitLifecycle } from './events'
 import { sellerEntity, successUrl } from './entities'
 import { createSubscriptionFromOrder, vaultRef } from './subscriptions'
+import { getFunnel, routingOf } from './funnels'
 
 const PROVIDER_IDS: Record<string, string> = { stripe: 'pp_stripe_stripe', paypal: 'pp_paypal_paypal', airwallex: 'pp_airwallex_airwallex', manual_test: 'pp_system_default' }
 
@@ -24,6 +25,7 @@ export interface DrCartMeta {
   marketing_consent?: boolean
   subscription_consent?: any
   payment_provider?: string; test_vault?: string
+  funnel_id?: string; funnel_version?: number; seller_entity?: string | null
   order_id?: string; complete_key?: string
 }
 
@@ -50,13 +52,16 @@ async function variantIdsBySku(container: any, skus: string[]): Promise<Record<s
 }
 
 /** Lines for the main offer + order bumps (bump = the bumped offer's smallest tier, one-time price). */
-async function buildLines(container: any, offer: OfferVersion, tier_id: string, purchase: 'subscription' | 'one_time', bumps: string[]) {
+async function buildLines(container: any, offer: OfferVersion, tier_id: string, purchase: 'subscription' | 'one_time', bumps: string[], funnel_id?: string) {
   const terms = resolveTerms(offer, tier_id, purchase)
   const main = allocateLines(terms.acquisition.items, terms.acquisition.price_minor).map(l => ({ ...l, bump: null as string | null }))
   const bumpLines: typeof main = []
   let shipping = terms.acquisition.shipping_minor
+  // a funnel's bump list (when non-empty) overrides the offer's own
+  const fb = funnel_id ? (await getFunnel(container, funnel_id)).order_bump_offer_ids : []
+  const allowedBumps = fb.length ? fb : offer.order_bump_offer_ids
   for (const bid of bumps) {
-    if (!offer.order_bump_offer_ids.includes(bid)) throw new DrError('bump_not_allowed', `${bid} is not a bump of ${offer.offer_id}`)
+    if (!allowedBumps.includes(bid)) throw new DrError('bump_not_allowed', `${bid} is not a bump of ${offer.offer_id}`)
     const bo = await getOffer(container, bid)
     const t = bo.tiers[0]
     if (!t.one_time) continue
@@ -70,7 +75,7 @@ export async function buildQuote(container: any, cartId: string): Promise<Quote>
   const dr: DrCartMeta = cart.metadata?.dr
   if (!dr) throw new DrError('not_a_dr_session', 'cart is not a DR session', 404)
   const offer = await getOffer(container, dr.offer_id, dr.offer_version)
-  const { terms, lines, shipping_minor } = await buildLines(container, offer, dr.tier_id, dr.purchase, dr.bumps)
+  const { terms, lines, shipping_minor } = await buildLines(container, offer, dr.tier_id, dr.purchase, dr.bumps, dr.funnel_id)
   const titles: Record<string, string> = {}
   for (const it of cart.items ?? []) titles[it.variant_sku ?? it.metadata?.sku] = it.product_title ?? it.title
   const qlines: QuoteLine[] = lines.map(l => ({ sku: l.sku, title: titles[l.sku] ?? l.sku, qty: l.qty, unit_minor: l.unit_minor, total_minor: l.qty * l.unit_minor, is_gift: false }))
@@ -136,12 +141,17 @@ async function applyShipping(container: any, cartId: string, shipping_minor: num
 export async function createSession(container: any, req: CreateSessionRequest, scId?: string): Promise<{ session_id: string; quote: Quote }> {
   const offer = await getOffer(container, req.offer_id, req.offer_version)
   if (!offer.markets.includes(req.market)) throw new DrError('market_unavailable', `${req.offer_id} not sold in ${req.market}`)
-  const { lines, shipping_minor } = await buildLines(container, offer, req.tier_id, req.purchase, req.order_bump_offer_ids ?? [])
+  let funnel: any = null
+  if (req.funnel_id) {
+    funnel = await getFunnel(container, req.funnel_id)
+    if (!funnel.offer_ids.includes(offer.offer_id)) throw new DrError('offer_not_in_funnel', `${offer.offer_id} is not sold by funnel ${req.funnel_id}`, 422)
+  }
+  const { lines, shipping_minor } = await buildLines(container, offer, req.tier_id, req.purchase, req.order_bump_offer_ids ?? [], req.funnel_id)
   const skus = [...new Set(lines.map(l => l.sku))]
   const vmap = await variantIdsBySku(container, skus)
   const meta: DrCartMeta = {
     offer_id: offer.offer_id, offer_version: offer.version, tier_id: req.tier_id, purchase: req.purchase, market: req.market,
-    locale: req.locale, bumps: req.order_bump_offer_ids ?? [], attribution: req.attribution, experiment: req.experiment, purchase_event_id: randomUUID(),
+    locale: req.locale, bumps: req.order_bump_offer_ids ?? [], ...(funnel ? { funnel_id: funnel.funnel_id, funnel_version: funnel.version } : {}), attribution: req.attribution, experiment: req.experiment, purchase_event_id: randomUUID(),
   }
   const { result: cart } = await createCartWorkflow(container).run({
     input: {
@@ -170,7 +180,7 @@ export async function updateSession(container: any, id: string, req: UpdateSessi
   if (req.marketing_consent !== undefined) dr.marketing_consent = req.marketing_consent
   if (repriced) {
     const offer = await getOffer(container, dr.offer_id, dr.offer_version)
-    const { lines, shipping_minor } = await buildLines(container, offer, dr.tier_id, dr.purchase, dr.bumps)
+    const { lines, shipping_minor } = await buildLines(container, offer, dr.tier_id, dr.purchase, dr.bumps, dr.funnel_id)
     const vmap = await variantIdsBySku(container, [...new Set(lines.map(l => l.sku))])
     if (cart.items?.length) await deleteLineItemsWorkflow(container).run({ input: { cart_id: id, ids: cart.items.map((i: any) => i.id) } })
     await addToCartWorkflow(container).run({
@@ -226,6 +236,7 @@ export async function initPayment(container: any, id: string, req: InitPaymentRe
     session = again.payment_collection.payment_sessions.find((s: any) => s.provider_id === providerId)
   }
   dr.payment_provider = req.provider
+  dr.seller_entity = sellerEntity(req.provider, routingOf(dr.funnel_id ? await getFunnel(container, dr.funnel_id) : null, dr.market)) // funnel/market routing wins over env
   if ((req as any).test_vault) dr.test_vault = (req as any).test_vault
   await updateCartWorkflow(container).run({ input: { id, metadata: { ...cart.metadata, dr } } })
   const sd = session?.data ?? {}
@@ -234,7 +245,7 @@ export async function initPayment(container: any, id: string, req: InitPaymentRe
     client_secret: sd.client_secret as string | undefined,
     paypal_order_id: sd.paypal_order_id as string | undefined,
     intent_id: sd.intent_id as string | undefined,
-    seller_entity: sellerEntity(req.provider) ?? undefined,
+    seller_entity: dr.seller_entity ?? undefined,
     publishable_key: process.env.STRIPE_PUBLISHABLE_KEY || undefined,
   }
 }
@@ -294,7 +305,7 @@ export async function finalizeOrder(container: any, orderId: string, idempotency
       brand: DEFAULT_BRAND, display_id, offer: { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase, snapshot: offer },
       market: dr.market, locale: dr.locale, attribution: dr.attribution, experiment: dr.experiment, attribution_id: dr.attribution?.attribution_id,
       purchase_event_id: dr.purchase_event_id, marketing_consent: !!dr.marketing_consent, subscription_consent: dr.subscription_consent ?? null,
-      payment_provider: dr.payment_provider, seller_entity: sellerEntity(dr.payment_provider!), renewal_index: 0, is_renewal: false, total_minor: totalMinor, finalized: true,
+      payment_provider: dr.payment_provider, seller_entity: dr.seller_entity ?? sellerEntity(dr.payment_provider!), funnel_id: dr.funnel_id, funnel_version: dr.funnel_version, renewal_index: 0, is_renewal: false, total_minor: totalMinor, finalized: true,
       payment_method_ref: vaultRef(dr.payment_provider!, cart.payment_collection?.payment_sessions?.[0]?.data ?? {}, dr, cartId).ref,
       next_payment_disclosed: terms.renewal ? { amount_minor: terms.renewal.price_minor + terms.renewal.shipping_minor, cadence_days: terms.renewal.cadence_days } : null,
     }

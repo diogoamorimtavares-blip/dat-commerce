@@ -4,6 +4,7 @@ import { seedRitora } from '../../src/lib/seed-ritora'
 import { runRenewals, getOwned, runCommand } from '../../src/lib/subscriptions'
 import { acceptPostPurchase } from '../../src/lib/post-purchase'
 import { DrError, addDays } from '../../src/lib/offers'
+import { saveFunnelVersion, saveOfferVersion } from '../../src/lib/funnels'
 
 jest.setTimeout(180_000)
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -204,6 +205,44 @@ medusaIntegrationTestRunner({
       const sb = await sub(idb); expect(sb.status).toBe('active'); expect(sb.renewal_index).toBe(1)
       const names = (await untilOk(() => events(idb), l => l.some((e: any) => e.name === 'Renewal Succeeded'))).map((e: any) => e.name)
       expect(names.indexOf('Renewal Upcoming')).toBeGreaterThan(-1); expect(names.indexOf('Renewal Upcoming')).toBeLessThan(names.indexOf('Renewal Succeeded'))
+    })
+
+    it('funnels: served without a deploy, versioned edits change bumps/upsells/payment routing; admin routes are not public', async () => {
+      const c = getContainer()
+      const f1 = await api.get('/store/dr/funnels/ritora-main?market=es', hdr())
+      expect(f1.data.funnel).toMatchObject({ funnel_id: 'ritora-main', version: 1, default_offer_id: 'ritora-relax', checkout_variant: 'standard@1', order_bump_offer_ids: [], post_purchase_offer_ids: [] })
+      expect(f1.data.funnel.offer_ids).toEqual(['ritora-relax', 'ritora-metabolism', 'ritora-routine'])
+      await expect(api.get('/store/dr/funnels/nope', hdr())).rejects.toMatchObject({ response: { status: 404 } })
+      await expect(api.post('/admin/dr/funnels', {})).rejects.toMatchObject({ response: { status: 401 } })
+      await expect(api.get('/admin/dr/offers')).rejects.toMatchObject({ response: { status: 401 } })
+      // invalid edits are rejected, nothing stored
+      await expect(saveFunnelVersion(c, { ...f1.data.funnel, brand: 'ritora', status: 'approved', payment: { entity: { stripe: 'pt' } } } as any)).rejects.toMatchObject({ code: 'invalid_funnel' })
+      await expect(saveFunnelVersion(c, { ...f1.data.funnel, brand: 'ritora', status: 'approved', post_purchase_offer_ids: ['ghost'] } as any)).rejects.toMatchObject({ code: 'unknown_offer' })
+      // v2: funnel-level bump = routine, upsell = metabolism, entity per market, provider order
+      const v2 = await saveFunnelVersion(c, { funnel_id: 'ritora-main', status: 'approved', brand: 'ritora', offer_ids: f1.data.funnel.offer_ids, default_offer_id: 'ritora-relax', checkout_variant: 'mobile_dr@1',
+        order_bump_offer_ids: ['ritora-routine'], post_purchase_offer_ids: ['ritora-metabolism'], payment: { provider_order: ['paypal', 'stripe'], entity: { manual_test: 'uk' }, markets: { es: { entity: { manual_test: 'hk' } } } } } as any)
+      expect(v2.version).toBe(2)
+      const f2 = await api.get('/store/dr/funnels/ritora-main?market=es', hdr()); expect(f2.data.funnel).toMatchObject({ version: 2, checkout_variant: 'mobile_dr@1', order_bump_offer_ids: ['ritora-routine'], post_purchase_offer_ids: ['ritora-metabolism'] })
+      expect(f2.data.funnel.providers).toEqual([{ id: 'manual_test', seller_entity: 'hk' }])
+      expect((await api.get('/store/dr/checkout/providers?funnel_id=ritora-main&market=fr', hdr())).data.providers).toEqual([{ id: 'manual_test', seller_entity: 'uk' }]) // fr: no market override
+      // the funnel's bump list overrides the offer's own (metabolism no longer allowed, routine is)
+      const mk = (bumps: string[]) => api.post('/store/dr/checkout/sessions', { funnel_id: 'ritora-main', offer_id: 'ritora-relax', tier_id: '1x', purchase: 'one_time', market: 'es', locale: 'es-ES', attribution: attribution(), experiment, order_bump_offer_ids: bumps }, hdr())
+      await expect(mk(['ritora-metabolism'])).rejects.toMatchObject({ response: { data: { code: 'bump_not_allowed' } } })
+      const ok = await mk(['ritora-routine']); expect(ok.status).toBe(201)
+      // entity from the funnel's market routing lands on the order; post-purchase list is the funnel's
+      const id = ok.data.session_id
+      await api.patch(`/store/dr/checkout/sessions/${id}`, { email: `f+${randomUUID().slice(0, 6)}@example.com`, shipping_address: addr }, hdr())
+      await api.post(`/store/dr/checkout/sessions/${id}/payment`, { provider: 'manual_test', idempotency_key: 'p' }, hdr())
+      const done = await api.post(`/store/dr/checkout/sessions/${id}/complete`, { idempotency_key: 'c' }, hdr())
+      const o = (await c.resolve('order').listOrders({ id: done.data.order_id }))[0]
+      expect(o.metadata.dr).toMatchObject({ seller_entity: 'hk', funnel_id: 'ritora-main', funnel_version: 2 })
+      await expect(api.post(`/store/dr/post-purchase/${done.data.order_id}/accept`, { offer_id: 'ritora-routine', tier_id: '1x', idempotency_key: 'x' }, hdr())).rejects.toMatchObject({ response: { data: { code: 'offer_not_allowed' } } })
+      // offers are versioned the same way
+      const cur = (await api.get('/store/dr/offers/ritora-relax', hdr())).data.offer
+      const nv = await saveOfferVersion(c, { ...cur, order_bump_offer_ids: ['ritora-metabolism', 'ritora-routine'] })
+      expect(nv.version).toBe(cur.version + 1)
+      expect((await api.get('/store/dr/offers/ritora-relax', hdr())).data.offer.order_bump_offer_ids).toEqual(['ritora-metabolism', 'ritora-routine'])
+      await expect(saveOfferVersion(c, { ...cur, tiers: cur.tiers.map((t: any) => ({ ...t, is_default: true })) })).rejects.toMatchObject({ code: 'invalid_offer' })
     })
 
     it('post-purchase one-click accept charges the saved method once', async () => {

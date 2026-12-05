@@ -18,6 +18,8 @@ export type ListOffersResponse = { offers: OfferVersion[] }
 
 // POST /store/dr/checkout/sessions
 export interface CreateSessionRequest {
+  /** Optional funnel (contracts/funnel.ts): its bump / post-purchase lists and payment routing apply to this session. */
+  funnel_id?: string
   offer_id: string
   offer_version?: number          // omitted → current approved/provisional
   tier_id: string
@@ -112,3 +114,19 @@ export interface PostPurchaseAcceptRequest { offer_id: string; tier_id: string; 
 // GET /store/dr/checkout/providers → { providers: ProviderInfo[] } ordered per DR_PAYMENT_PROVIDER_ORDER (default stripe,airwallex,paypal); only configured providers (+ manual_test outside production)
 export interface ProviderInfo { id: PaymentProviderId; seller_entity: string | null }
 export type ListProvidersResponse = { providers: ProviderInfo[] }
+
+// GET /store/dr/funnels/:id?market=es → the funnel's current version, public view (payment routing already resolved for `market`)
+export interface FunnelPublic {
+  funnel_id: string
+  version: number
+  offer_ids: string[]
+  default_offer_id: string
+  checkout_variant: string
+  order_bump_offer_ids: string[]      // funnel-level override ([] = use each offer's own list)
+  post_purchase_offer_ids: string[]   // ditto
+  providers: ProviderInfo[]           // same shape/order as GET /store/dr/checkout/providers for this funnel+market
+}
+export type GetFunnelResponse = { funnel: FunnelPublic }
+// GET /store/dr/checkout/providers?funnel_id=ritora-main&market=es  (both optional) → ListProvidersResponse using the funnel's routing
+// Admin (staff session / secret key, NOT public): GET|POST /admin/dr/funnels, GET|POST /admin/dr/offers.
+// POST creates the NEXT version (server assigns `version`), validated (validateFunnel / validateOffer) — never edits a version in place.

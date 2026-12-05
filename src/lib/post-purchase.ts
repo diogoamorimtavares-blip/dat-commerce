@@ -3,6 +3,7 @@ import type { PostPurchaseAcceptRequest } from '../../contracts/store-api'
 import { chargeOffSession } from './charger'
 import { emitLifecycle } from './events'
 import { getOffer } from './checkout'
+import { getFunnel } from './funnels'
 import { DrError, resolveTerms } from './offers'
 import { createRenewalOrder } from './subscriptions'
 
@@ -17,7 +18,9 @@ export async function acceptPostPurchase(container: any, orderId: string, req: P
   const done = dr.post_purchase?.[req.idempotency_key]
   if (done) return { status: 'completed', order_id: done }
   const parentOffer = await getOffer(container, dr.offer.offer_id, dr.offer.version)
-  if (parentOffer.post_purchase_offer_ids.length && !parentOffer.post_purchase_offer_ids.includes(req.offer_id)) throw new DrError('offer_not_allowed', 'offer is not a post-purchase offer for this order')
+  const fl = dr.funnel_id ? (await getFunnel(container, dr.funnel_id)).post_purchase_offer_ids : []
+  const allowed = fl.length ? fl : parentOffer.post_purchase_offer_ids // funnel list (when set) overrides the offer's
+  if (allowed.length && !allowed.includes(req.offer_id)) throw new DrError('offer_not_allowed', 'offer is not a post-purchase offer for this order')
   const offer = await getOffer(container, req.offer_id)
   const t = resolveTerms(offer, req.tier_id, 'one_time').acquisition
   const total = t.price_minor + t.shipping_minor
@@ -25,7 +28,7 @@ export async function acceptPostPurchase(container: any, orderId: string, req: P
   const r = await chargeOffSession({ provider: dr.payment_provider, payment_method_ref: dr.payment_method_ref, amount_minor: total, currency: 'EUR', email: parent.email, idempotency_key: `pp:${orderId}:${req.idempotency_key}`, description: `Ritora post-purchase ${req.offer_id}` })
   if (!r.ok) return { status: r.requires_action ? 'requires_action' : 'failed', error_code: r.error_code }
   const pseudo = { market: dr.market, locale: dr.locale, email: parent.email, customer_id: parent.customer_id, shipping_address: { ...a, country_code: a.country_code }, items: t.items, shipping_minor: t.shipping_minor,
-    offer_id: offer.offer_id, offer_version: offer.version, tier_id: req.tier_id, attribution_id: dr.attribution_id, attribution: dr.attribution, experiment: dr.experiment, payment_provider: dr.payment_provider, id: '' }
+    offer_id: offer.offer_id, offer_version: offer.version, tier_id: req.tier_id, attribution_id: dr.attribution_id, attribution: dr.attribution, experiment: dr.experiment, payment_provider: dr.payment_provider, seller_entity: dr.seller_entity, id: '' }
   const order = await createRenewalOrder(container, pseudo, 0, t.price_minor, r.reference!, new Date(), { is_renewal: false, renewal_index: 0, subscription_id: undefined, parent_order_id: orderId, post_purchase: true, one_off: true, payment_method_ref: dr.payment_method_ref })
   const mod = container.resolve('order')
   await mod.updateOrders(orderId, { metadata: { ...parent.metadata, dr: { ...dr, post_purchase: { ...(dr.post_purchase ?? {}), [req.idempotency_key]: order.id } } } })

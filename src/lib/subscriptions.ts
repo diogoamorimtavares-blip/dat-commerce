@@ -40,7 +40,7 @@ export async function createSubscriptionFromOrder(container: any, p: { order: an
     payment_provider: p.dr.payment_provider, payment_method_ref: vault.ref, provider_customer_ref: vault.customer ?? null,
     shipping_address: pickAddress(a), origin_order_id: p.order.id,
     attribution_id: p.dr.attribution?.attribution_id ?? null, attribution: p.dr.attribution ?? null, experiment: p.dr.experiment ?? null,
-    seller_entity: sellerEntity(p.dr.payment_provider), marketing_consent: !!p.dr.marketing_consent, consent: p.dr.subscription_consent ?? null,
+    seller_entity: p.dr.seller_entity ?? sellerEntity(p.dr.payment_provider), marketing_consent: !!p.dr.marketing_consent, consent: p.dr.subscription_consent ?? null,
   })
 }
 
