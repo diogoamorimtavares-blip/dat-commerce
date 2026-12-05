@@ -13,6 +13,11 @@ describe('capi payloads', () => {
     expect(p.event_name).toBe('Subscribe'); expect(p.event_id).toBe('e1'); expect(p.custom_data).toMatchObject({ currency: 'EUR', value: 69.99 })
     expect(p.user_data).toMatchObject({ em: [sha('a@b.c')], ph: [sha('34600111222')], fbc: 'fb.1.1.x', fbp: 'fb.1.2.y', client_ip_address: '203.0.113.9', client_user_agent: 'UA/1' })
   })
+  it('user_data adds hashed fn/ln/zp/ct/country (normalised) and event_source_url is the checkout URL', () => {
+    const p: any = buildCapiPayload({ ...base, event_source_url: 'https://ritora.shop/checkout', customer: { ...base.customer, first_name: ' Ana ', last_name: 'Prueba', postal_code: '28 001', city: 'Madrid!', country_code: 'ES' } }, attribution)
+    expect(p.user_data).toMatchObject({ fn: [sha('ana')], ln: [sha('prueba')], zp: [sha('28001')], ct: [sha('madrid')], country: [sha('es')] })
+    expect(p.event_source_url).toBe('https://ritora.shop/checkout')
+  })
   it('Renewal Succeeded -> RenewalPurchase (never Purchase); ph omitted when absent', () => {
     const p: any = buildCapiPayload({ ...base, name: 'Renewal Succeeded', customer: { ...base.customer, phone: undefined } }, attribution)
     expect(p.event_name).toBe('RenewalPurchase'); expect(p.user_data.ph).toBeUndefined()

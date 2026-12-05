@@ -39,11 +39,11 @@ export interface CreateSessionRequest {
 export interface CreateSessionResponse {
   session_id: string /* = Medusa cart id */
   quote: Quote
-  /** Meta event_id for the browser Purchase pixel — the server CAPI Purchase uses the same id (dedup). */
+  /** Id of the checkout-started event (InitiateCheckout). The Purchase / Subscribe ids are derived from the ORDER id and returned by Complete. */
   purchase_event_id: string
-  /** Meta event_id for the browser Subscribe pixel (subscription purchases only). */
-  subscribe_event_id?: string
 }
+// The BFF forwards x-client-ip, x-client-ua (and optionally x-client-url = the checkout page URL) on POST /store/dr/checkout/sessions;
+// they are stored on the cart and used for CAPI user_data (client_ip_address, client_user_agent) and event_source_url.
 
 // PATCH /store/dr/checkout/sessions/:id  (change tier / purchase type / bumps / address / email)
 export interface UpdateSessionRequest {
@@ -118,8 +118,8 @@ export interface CompleteResponse {
   next_action_url?: string
   /** Where the storefront sends the buyer after success: DR_CHECKOUT_SUCCESS_URL + `?session_token=<session_id>` (same token the BFF already holds). */
   success_url?: string
-  purchase_event_id?: string      // same value as on CreateSessionResponse
-  subscribe_event_id?: string
+  purchase_event_id?: string      // `purchase:<order_id>` — the browser Purchase pixel reuses it as event_id (server CAPI Purchase has the same id)
+  subscribe_event_id?: string     // `subscribe:<order_id>` (subscription orders only) — browser Subscribe pixel event_id
   test?: boolean; controlled_test?: boolean
   error_code?: string
 }

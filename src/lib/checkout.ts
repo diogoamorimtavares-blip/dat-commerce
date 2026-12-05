@@ -28,12 +28,15 @@ export interface DrCartMeta {
   subscription_consent?: any
   payment_provider?: string; test_vault?: string
   funnel_id?: string; funnel_version?: number; seller_entity?: string | null
+  client_ip?: string; client_ua?: string; checkout_url?: string
   test?: boolean; controlled_test?: boolean
   order_id?: string; complete_key?: string
 }
 
-/** Deterministic, known at session creation so the browser Subscribe pixel and the server CAPI Subscribe share one event_id. */
-export const subscribeEventId = (purchaseEventId: string) => `${purchaseEventId}:subscribe`
+/** Deterministic from the order id: returned by Complete so the browser Purchase / Subscribe pixels reuse the server CAPI event_ids (dedup). */
+export const purchaseEventId = (orderId: string) => `purchase:${orderId}`
+export const subscribeEventId = (orderId: string) => `subscribe:${orderId}`
+export interface ClientCtx { ip?: string; ua?: string; url?: string }
 
 const q = (c: any) => c.resolve(ContainerRegistrationKeys.QUERY)
 
@@ -144,7 +147,7 @@ async function applyShipping(container: any, cartId: string, shipping_minor: num
   await addShippingMethodToCartWorkflow(container).run({ input: { cart_id: cartId, options: [{ id: opts[0].id }] } })
 }
 
-export async function createSession(container: any, req: CreateSessionRequest, scId?: string, testKind: TestKind | null = null): Promise<CreateSessionResponse> {
+export async function createSession(container: any, req: CreateSessionRequest, scId?: string, testKind: TestKind | null = null, client: ClientCtx = {}): Promise<CreateSessionResponse> {
   await ensureTaxInclusivePrices(container)
   const offer = await getOffer(container, req.offer_id, req.offer_version)
   if (!offer.markets.includes(req.market)) throw new DrError('market_unavailable', `${req.offer_id} not sold in ${req.market}`)
@@ -158,7 +161,7 @@ export async function createSession(container: any, req: CreateSessionRequest, s
   const vmap = await variantIdsBySku(container, skus)
   const meta: DrCartMeta = {
     offer_id: offer.offer_id, offer_version: offer.version, tier_id: req.tier_id, purchase: req.purchase, market: req.market,
-    locale: req.locale, bumps: req.order_bump_offer_ids ?? [], ...(funnel ? { funnel_id: funnel.funnel_id, funnel_version: funnel.version } : {}), attribution: req.attribution, experiment: req.experiment, purchase_event_id: randomUUID(), ...flagsOf(testKind),
+    locale: req.locale, bumps: req.order_bump_offer_ids ?? [], ...(funnel ? { funnel_id: funnel.funnel_id, funnel_version: funnel.version } : {}), attribution: req.attribution, experiment: req.experiment, purchase_event_id: randomUUID(), ...(client.ip ? { client_ip: client.ip } : {}), ...(client.ua ? { client_ua: client.ua } : {}), ...(client.url ? { checkout_url: client.url } : {}), ...flagsOf(testKind),
   }
   const { result: cart } = await createCartWorkflow(container).run({
     input: {
@@ -173,7 +176,7 @@ export async function createSession(container: any, req: CreateSessionRequest, s
     customer: { id: '', email: '', marketing_consent: false }, offer: { offer_id: offer.offer_id, version: offer.version, tier_id: req.tier_id, purchase: req.purchase },
     attribution_id: req.attribution?.attribution_id, attribution: req.attribution, experiment: req.experiment, ...flagsOf(testKind),
   } as any).catch(() => {})
-  return { session_id: cart.id, quote: await buildQuote(container, cart.id), purchase_event_id: meta.purchase_event_id, ...(req.purchase === 'subscription' ? { subscribe_event_id: subscribeEventId(meta.purchase_event_id) } : {}) }
+  return { session_id: cart.id, quote: await buildQuote(container, cart.id), purchase_event_id: meta.purchase_event_id }
 }
 
 export async function updateSession(container: any, id: string, req: UpdateSessionRequest): Promise<{ session_id: string; quote: Quote }> {
@@ -286,7 +289,7 @@ async function responseFor(container: any, orderId: string, sessionToken: string
   const { data } = await q(container).graph({ entity: 'order', fields: ['id', 'display_id', 'metadata'], filters: { id: orderId } })
   const o = data[0]
   return { status: 'completed', order_id: o.id, order_display_id: o.metadata?.dr?.display_id, subscription_id: o.metadata?.dr?.subscription_id, success_url: successUrl(sessionToken),
-    purchase_event_id: o.metadata?.dr?.purchase_event_id, ...(o.metadata?.dr?.subscription_id ? { subscribe_event_id: subscribeEventId(o.metadata.dr.purchase_event_id) } : {}),
+    purchase_event_id: purchaseEventId(o.id), ...(o.metadata?.dr?.subscription_id ? { subscribe_event_id: subscribeEventId(o.id) } : {}),
     ...(o.metadata?.dr?.test ? { test: true } : {}), ...(o.metadata?.dr?.controlled_test ? { controlled_test: true } : {}) }
 }
 
@@ -317,7 +320,7 @@ export async function finalizeOrder(container: any, orderId: string, idempotency
     const snapshot: any = {
       brand: DEFAULT_BRAND, display_id, offer: { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase, snapshot: offer },
       market: dr.market, locale: dr.locale, attribution: dr.attribution, experiment: dr.experiment, attribution_id: dr.attribution?.attribution_id,
-      purchase_event_id: dr.purchase_event_id, marketing_consent: !!dr.marketing_consent, subscription_consent: dr.subscription_consent ?? null,
+      purchase_event_id: purchaseEventId(orderId), checkout_event_id: dr.purchase_event_id, marketing_consent: !!dr.marketing_consent, subscription_consent: dr.subscription_consent ?? null,
       payment_provider: dr.payment_provider, seller_entity: dr.seller_entity ?? sellerEntity(dr.payment_provider!), funnel_id: dr.funnel_id, funnel_version: dr.funnel_version, ...flagsOf(dr.test ? 'test' : dr.controlled_test ? 'controlled' : null), renewal_index: 0, is_renewal: false, total_minor: totalMinor, finalized: true,
       payment_method_ref: vaultRef(dr.payment_provider!, cart.payment_collection?.payment_sessions?.[0]?.data ?? {}, dr, cartId).ref,
       next_payment_disclosed: terms.renewal ? { amount_minor: terms.renewal.price_minor + terms.renewal.shipping_minor, cadence_days: terms.renewal.cadence_days } : null,
@@ -329,11 +332,14 @@ export async function finalizeOrder(container: any, orderId: string, idempotency
     }
     await updateOrderWorkflow(container).run({ input: { id: orderId, user_id: 'system', metadata: { ...order.metadata, ...flagsOf(dr.test ? 'test' : dr.controlled_test ? 'controlled' : null), dr: snapshot } } as any })
     await container.resolve(Modules.CART).updateCarts(cartId, { metadata: { ...cart.metadata, dr: { ...dr, order_id: orderId } } })
-    const customer = { id: order.customer_id ?? '', email: order.email, marketing_consent: !!dr.marketing_consent, first_name: order.shipping_address?.first_name, phone: order.shipping_address?.phone ?? undefined }
+    const customer = { id: order.customer_id ?? '', email: order.email, marketing_consent: !!dr.marketing_consent, first_name: order.shipping_address?.first_name, last_name: order.shipping_address?.last_name, phone: order.shipping_address?.phone ?? undefined, postal_code: order.shipping_address?.postal_code, city: order.shipping_address?.city, country_code: order.shipping_address?.country_code }
     const items = (order.items ?? []).map((i: any) => ({ sku: i.variant_sku, qty: Number(i.quantity), unit_minor: Math.round(Number(i.unit_price) * 100) }))
+    // CAPI context: client ip/ua come from x-client-ip / x-client-ua on create-session (fallback: attribution.client_*); source url = the checkout URL, not the landing path
+    const capiAttribution = dr.attribution ? { ...dr.attribution, client_ip_address: dr.client_ip ?? dr.attribution.client_ip_address, client_user_agent: dr.client_ua ?? dr.attribution.client_user_agent } : dr.attribution
+    const sourceUrl = dr.checkout_url ?? process.env.DR_CHECKOUT_URL ?? 'https://ritora.shop/checkout'
     const base = { ...flagsOf(dr.test ? 'test' : dr.controlled_test ? 'controlled' : null), market: dr.market, locale: dr.locale, customer, order_id: orderId, currency: 'EUR' as const, attribution_id: dr.attribution?.attribution_id, offer: snapshot.offer && { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase } }
-    await emitLifecycle(container, { ...base, name: 'Order Placed', event_id: dr.purchase_event_id, value_minor: totalMinor, items, renewal_index: 0, attribution: dr.attribution, experiment: dr.experiment } as any)
-    if (sub) await emitLifecycle(container, { ...base, name: 'Subscription Started', event_id: subscribeEventId(dr.purchase_event_id), subscription_id: sub.id, value_minor: terms.renewal!.price_minor, attribution: dr.attribution })
+    await emitLifecycle(container, { ...base, name: 'Order Placed', event_id: purchaseEventId(orderId), value_minor: totalMinor, items, renewal_index: 0, attribution: capiAttribution, experiment: dr.experiment, event_source_url: sourceUrl } as any)
+    if (sub) await emitLifecycle(container, { ...base, name: 'Subscription Started', event_id: subscribeEventId(orderId), subscription_id: sub.id, value_minor: terms.renewal!.price_minor, attribution: capiAttribution, event_source_url: sourceUrl })
     return snapshot
   })
 }
