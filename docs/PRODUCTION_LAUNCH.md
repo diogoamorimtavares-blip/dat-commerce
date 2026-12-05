@@ -44,7 +44,7 @@ Apply `/home/user/ritora-ref/datsites-golive.patch` (3 files) on PR #2365, then 
 - `DR_PREVIEW="1"` stays in env.dr-lab (mock payments only where Medusa is unconfigured; the Medusa route 501s the mock on production hosts). Consider removing it later.
 
 ## D. Live smoke (owner card, low value)
-Cart on ritora.shop for the cheapest offer, ES then FR: one real order on each checkout path (one-time and subscription if both are exposed): payment succeeds in Stripe, order appears in `https://medusa-staging.datops.dev/app`, confirmation page loads, subscription consent is recorded. Refund each from Medusa admin (or Stripe dashboard) and confirm Stripe shows the refund. Then run the purge again with `cutoff=<time just before the first smoke order>`? NO: do not purge after real orders; the refunded smoke orders stay as records.
+Cart on ritora.shop for the cheapest offer, ES then FR: one real order on each checkout path (one-time and subscription if both are exposed): payment succeeds in Stripe, order appears in `https://medusa-staging.datops.dev/app`, confirmation page loads, subscription consent is recorded. Refund each from Medusa admin (or Stripe dashboard) and confirm Stripe shows the refund. Do not purge after real orders; refunded smoke orders stay as records.
 
 ## E. Rollback
 Revert the PR on `main` (Workers Builds redeploys the previous code) or immediately use Cloudflare dashboard > Workers > datsites-dr > Deployments > previous version > Rollback (seconds). The old Shopify checkout works only while the Shopify store still exists (before section F). Backend problems: fix forward or hold traffic; image rollback `IMAGE_TAG=<old> docker compose -p dc-staging ... up -d server worker` (migrations forward-only, dumps in `state/predeploy/`).
