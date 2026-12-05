@@ -340,7 +340,7 @@ for CAC.
 | **Renewal rate** | `renewals`: succeeded renewals with `renewal_index = k` ÷ subscriptions of the cohort old enough for renewal k (`subscription_created_at + k × cadence_days`). Involuntary failure rate: `failed` (attempt 1) ÷ renewals due. Recovery rate: `recovered` ÷ `failed` attempt 1. |
 | **Churn** | `subscriptions`: cancelled in the month ÷ active at the month start, split by `cancel_reason`. Dunning churn = `renewals.outcome = cancelled_dunning`. |
 | **LTV** | `customers.ltv` (net of refunds) by `cohort_month`, `first_funnel_id`, `first_utm_campaign`, `first_ad_id`. Contribution LTV = `customers.contribution`. |
-| **Contribution margin** | `daily_summary.contribution` ÷ `net_ex_vat`. Contribution after ads = Σ contribution − Meta spend. Flag it while `placeholder_cost_orders > 0`. |
+| **Contribution margin** | `daily_summary.contribution` ÷ `net_ex_vat`. Contribution after ads = Σ contribution − Meta spend. Flag it while `estimate_cost_orders > 0` (any order priced with an estimated cost item). |
 | **Refund rate** | Σ `refunds.amount` ÷ Σ `orders.gross`. First-order refund rate: `refunds` where `is_renewal=false`. |
 | **Attribution** | `orders` by `utm_source / utm_campaign / utm_content / ad_id / creative_id`, and by `funnel_id`, `checkout_variant`, `experiment_arm`: orders, new customers, first-order revenue, take rate. |
 

@@ -220,7 +220,7 @@ medusaIntegrationTestRunner({
       await expect(api.post('/admin/dr/funnels', {})).rejects.toMatchObject({ response: { status: 401 } })
       await expect(api.get('/admin/dr/offers')).rejects.toMatchObject({ response: { status: 401 } })
       // invalid edits are rejected, nothing stored
-      await expect(saveFunnelVersion(c, { ...f1.data.funnel, brand: 'ritora', status: 'approved', payment: { entity: { stripe: 'pt' } } } as any)).rejects.toMatchObject({ code: 'invalid_funnel' })
+      await expect(saveFunnelVersion(c, { ...f1.data.funnel, brand: 'ritora', status: 'approved', payment: { entity: { stripe: 'xx' } } } as any)).rejects.toMatchObject({ code: 'invalid_funnel' })
       await expect(saveFunnelVersion(c, { ...f1.data.funnel, brand: 'ritora', status: 'approved', post_purchase_offer_ids: ['ghost'] } as any)).rejects.toMatchObject({ code: 'unknown_offer' })
       // v2: funnel-level bump = routine, upsell = metabolism, entity per market, provider order
       const v2 = await saveFunnelVersion(c, { funnel_id: 'ritora-main', status: 'approved', brand: 'ritora', offer_ids: f1.data.funnel.offer_ids, default_offer_id: 'ritora-relax', checkout_variant: 'mobile_dr@1',
