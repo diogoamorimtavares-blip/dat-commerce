@@ -13,6 +13,8 @@ export type PaymentProviderId = 'stripe' | 'paypal' | 'manual_test'
 
 // GET /store/dr/offers/:offer_id?market=es  → resolved current version
 export type GetOfferResponse = { offer: OfferVersion }
+// GET /store/dr/offers?market=es  → all current offers for the brand of the publishable key
+export type ListOffersResponse = { offers: OfferVersion[] }
 
 // POST /store/dr/checkout/sessions
 export interface CreateSessionRequest {
@@ -38,6 +40,9 @@ export interface UpdateSessionRequest {
   shipping_address?: Address
   shipping_option_id?: string
 }
+/** PATCH response — same shape as create. */
+export type UpdateSessionResponse = CreateSessionResponse
+/** Stripe publishable key is NOT in the Quote: the storefront reads PUBLIC_STRIPE_PUBLISHABLE_KEY; InitPaymentResponse.publishable_key may override per brand/merchant account. */
 
 export interface Address {
   first_name: string; last_name: string; address_1: string; address_2?: string
