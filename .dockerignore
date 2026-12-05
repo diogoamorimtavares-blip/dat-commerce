@@ -1,0 +1,10 @@
+node_modules
+.git
+.medusa
+dist
+.env*
+!.env.example
+deploy
+docs
+.github
+*.md

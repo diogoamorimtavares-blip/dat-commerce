@@ -47,7 +47,7 @@ export type SubscriptionCommand =
   | { type: 'update_address'; address: import('./store-api').Address }  // inline; Medusa stores it
   | { type: 'update_payment_method'; provider_setup_ref: string } // from a provider-hosted SetupIntent / PayPal vault
   | { type: 'cancel'; reason: CancelReason; comment?: string }
-  | { type: 'accept_save_offer'; save_offer_id: string }
+  | { type: 'accept_save_offer'; save_offer_id: string; items?: { sku: string; qty: number }[] } // 'save-swap' REQUIRES items (delegates to the swap command); 'save-qty-1' needs none
 
 // Auth (pilot): server-to-server from the datsites BFF only. Medusa trusts x-dr-customer-id / x-dr-customer-email
 // ONLY when x-dr-bff-secret matches env DR_BFF_SECRET (constant-time compare); otherwise 401. The BFF authenticates

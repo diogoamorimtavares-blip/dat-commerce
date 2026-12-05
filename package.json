@@ -6,6 +6,8 @@
   "scripts": {
     "build": "medusa build",
     "seed": "medusa exec ./seed/ritora.ts",
+    "seed:images": "medusa exec ./seed/images.ts",
+    "test-orders": "medusa exec ./scripts/test-orders.ts",
     "start": "medusa start",
     "dev": "medusa develop",
     "smoke": "tsx scripts/smoke.ts",
@@ -47,7 +49,7 @@
     "prop-types": "^15.8.1",
     "tsx": "^4.19.0",
     "typescript": "^5.6.2",
-    "vite": "^5.4.14",
+    "vite": "^8.3.8",
     "yalc": "^1.0.0-pre.53"
   },
   "engines": { "node": ">=20" }

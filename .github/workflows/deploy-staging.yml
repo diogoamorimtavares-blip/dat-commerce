@@ -1,0 +1,22 @@
+# Manual deploy over SSH. The VPS user `datcommerce` has a forced-command key (see RUNBOOK) so this key can ONLY run deploy.sh.
+# Secrets (GitHub Environment "staging"): DEPLOY_SSH_KEY, DEPLOY_HOST_KEYS (output of `ssh-keyscan <host>`). Variable: DEPLOY_HOST.
+name: deploy-staging
+on:
+  workflow_dispatch:
+    inputs:
+      sha: { description: "git sha or ref to deploy", required: true, default: main }
+concurrency: deploy-staging
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: ssh deploy
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOSTKEYS: ${{ secrets.DEPLOY_HOST_KEYS }}
+          HOST: ${{ vars.DEPLOY_HOST }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          install -m 700 -d ~/.ssh; printf '%s\n' "$KEY" > ~/.ssh/id; chmod 600 ~/.ssh/id; printf '%s\n' "$HOSTKEYS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/id -o StrictHostKeyChecking=yes datcommerce@"$HOST" "staging $SHA"

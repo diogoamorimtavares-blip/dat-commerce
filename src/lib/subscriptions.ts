@@ -1,0 +1,343 @@
+import { randomUUID } from 'node:crypto'
+import { ContainerRegistrationKeys, Modules } from '@medusajs/framework/utils'
+import { createOrdersWorkflow } from '@medusajs/medusa/core-flows'
+import { DUNNING_RETRY_DAYS, RENEWAL_REMINDER_DAYS_BEFORE, type SaveOffer, type SubscriptionCommand, type CancelReason } from '../../contracts/subscription'
+import { SKU_SUPPLY_DAYS, type OfferVersion } from '../../contracts/offer'
+import type { Address } from '../../contracts/store-api'
+import { DEFAULT_BRAND, brandDisplayId } from './brand'
+import { chargeOffSession } from './charger'
+import { paypalApi } from './paypal'
+import { awxCreateIntent } from './airwallex'
+import { emitLifecycle } from './events'
+import { sellerEntity } from './entities'
+import { DrError, addDays, allocateLines, vatIncluded } from './offers'
+import { vatRate } from './brand'
+
+const svc = (c: any): any => c.resolve('dr_subscription')
+export const DUNNING_CANCEL_AFTER_DAYS = 14
+export const MAX_PAUSE_DAYS = 90
+const SAVE_DISCOUNT_PERCENT = () => Number(process.env.SAVE_DISCOUNT_PERCENT ?? 10)
+
+// ---------- creation ----------
+export function vaultRef(provider: string, session: any, dr: any, cartId: string): { ref: string; customer?: string } {
+  if (provider === 'stripe') return { ref: `${session?.customer ?? ''}|${session?.payment_method ?? ''}`, customer: session?.customer }
+  if (provider === 'paypal') return { ref: `vault:${session?.vault_id ?? ''}` }
+  if (provider === 'airwallex') return { ref: `awx:${session?.customer_id ?? ''}|${session?.consent_id ?? ''}`, customer: session?.customer_id }
+  return { ref: `manual_test:${dr.test_vault ?? 'ok'}:${cartId}` }
+}
+
+export async function createSubscriptionFromOrder(container: any, p: { order: any; cart: any; dr: any; offer: OfferVersion; terms: any; paymentSessionData: any }) {
+  const existing = await svc(container).listDrSubscriptions({ origin_order_id: p.order.id })
+  if (existing[0]) return existing[0]
+  const r = p.terms.renewal
+  const vault = vaultRef(p.dr.payment_provider, p.paymentSessionData, p.dr, p.cart.id)
+  const a = p.order.shipping_address ?? p.cart.shipping_address
+  return svc(container).createDrSubscriptions({
+    brand: DEFAULT_BRAND, customer_id: p.order.customer_id ?? p.cart.customer_id ?? '', email: p.order.email,
+    status: 'active', offer_id: p.dr.offer_id, offer_version: p.dr.offer_version, tier_id: p.dr.tier_id, market: p.dr.market, locale: p.dr.locale,
+    items: r.items, renewal_price_minor: r.price_minor, shipping_minor: r.shipping_minor, currency: 'EUR', cadence_days: r.cadence_days,
+    multi_user: !!r.multi_user, next_charge_at: addDays(new Date(), r.cadence_days),
+    payment_provider: p.dr.payment_provider, payment_method_ref: vault.ref, provider_customer_ref: vault.customer ?? null,
+    shipping_address: pickAddress(a), origin_order_id: p.order.id,
+    attribution_id: p.dr.attribution?.attribution_id ?? null, attribution: p.dr.attribution ?? null, experiment: p.dr.experiment ?? null,
+    seller_entity: p.dr.seller_entity ?? sellerEntity(p.dr.payment_provider), test: !!p.dr.test, controlled_test: !!p.dr.controlled_test, marketing_consent: !!p.dr.marketing_consent, consent: p.dr.subscription_consent ?? null,
+  })
+}
+
+function pickAddress(a: any): Address {
+  return { first_name: a.first_name, last_name: a.last_name, address_1: a.address_1, address_2: a.address_2 ?? undefined, city: a.city, postal_code: a.postal_code, province: a.province ?? undefined, country_code: (a.country_code ?? '').toLowerCase(), phone: a.phone ?? undefined }
+}
+
+// ---------- DTO ----------
+export function toDto(s: any) {
+  const iso = (d: any) => (d ? new Date(d).toISOString() : null)
+  return {
+    id: s.id, brand: s.brand, customer_id: s.customer_id, status: s.status, offer_id: s.offer_id, offer_version: s.offer_version, tier_id: s.tier_id,
+    items: s.items, renewal_price_minor: s.renewal_price_minor, shipping_minor: s.shipping_minor, currency: s.currency, cadence_days: s.cadence_days,
+    next_charge_at: iso(s.next_charge_at), paused_until: iso(s.paused_until), payment_provider: s.payment_provider, payment_method_ref: mask(s.payment_method_ref),
+    shipping_address_id: `${s.id}:address`, shipping_address: s.shipping_address, origin_order_id: s.origin_order_id, attribution_id: s.attribution_id ?? '',
+    failed_attempts: s.failed_attempts, created_at: iso(s.created_at), cancelled_at: iso(s.cancelled_at), cancel_reason: s.cancel_reason,
+    next_discount_percent: s.next_discount_percent ?? null, renewal_index: s.renewal_index,
+  }
+}
+const mask = (r: string) => (r ? r.replace(/(.{4}).*(.{4})$/, '$1…$2') : r)
+
+export async function listForCustomer(container: any, who: { id?: string; email?: string }) {
+  const filters: any = who.id ? { customer_id: who.id } : { email: who.email }
+  const subs = await svc(container).listDrSubscriptions(filters, { order: { created_at: 'DESC' } })
+  return subs.map(toDto)
+}
+
+export async function getOwned(container: any, id: string, who: { id?: string; email?: string }) {
+  const [s] = await svc(container).listDrSubscriptions({ id })
+  if (!s || (who.id && s.customer_id !== who.id && s.email !== who.email) || (!who.id && s.email !== who.email)) throw new DrError('subscription_not_found', 'subscription not found', 404)
+  return s
+}
+
+// ---------- supply / validation ----------
+/** Hard floor on delivery frequency (one pouch = 30 days). Same code/message as the datsites mock adapter (cadence_below_supply). */
+export const MIN_CADENCE_DAYS = 30
+export const supplyDays = (items: { sku: string; qty: number }[]) => Math.min(...items.map(i => (SKU_SUPPLY_DAYS[i.sku] ?? NaN) * i.qty))
+
+async function allOffers(container: any): Promise<OfferVersion[]> {
+  const recs = await container.resolve('dr_offer').listOfferVersionRecords({ brand: DEFAULT_BRAND })
+  return recs.filter((r: any) => r.status !== 'retired').map((r: any) => r.data)
+}
+
+// ---------- commands ----------
+export async function runCommand(container: any, sub: any, cmd: SubscriptionCommand, idemKey: string, now = new Date()) {
+  const log = svc(container)
+  if (!idemKey) throw new DrError('idempotency_key_required', 'Idempotency-Key header required', 400)
+  const [seen] = await log.listDrSubscriptionCommandLogs({ subscription_id: sub.id, idempotency_key: idemKey })
+  if (seen) return seen.result as any
+  const result = await applyCommand(container, sub, cmd, now)
+  await log.createDrSubscriptionCommandLogs({ subscription_id: sub.id, idempotency_key: idemKey, command: cmd, result })
+  return result
+}
+
+async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, now: Date) {
+  const s = svc(container)
+  const upd = async (patch: Record<string, unknown>) => toDto(await s.updateDrSubscriptions({ id: sub.id, ...patch }))
+  const active = () => { if (sub.status === 'cancelled' || sub.status === 'expired') throw new DrError('subscription_ended', 'subscription is cancelled', 409) }
+  const ev = (name: any, extra: object = {}) => lifecycle(container, sub, name, extra)
+  switch (cmd.type) {
+    case 'skip_next': {
+      active()
+      const next = addDays(new Date(sub.next_charge_at ?? now), sub.cadence_days)
+      const out = await upd({ next_charge_at: next, skipped_next: true })
+      await ev('Subscription Skipped'); return { subscription: out }
+    }
+    case 'pause': {
+      active()
+      const until = new Date(cmd.until)
+      if (isNaN(+until) || until <= now) throw new DrError('invalid_date', 'pause until must be in the future')
+      if (until > addDays(now, MAX_PAUSE_DAYS)) throw new DrError('pause_too_long', `max pause is ${MAX_PAUSE_DAYS} days`)
+      const out = await upd({ status: 'paused', paused_until: until, next_charge_at: until })
+      await ev('Subscription Paused'); return { subscription: out }
+    }
+    case 'resume': {
+      if (sub.status !== 'paused') throw new DrError('not_paused', 'subscription is not paused', 409)
+      // Manual resume before the pause ends: charge tomorrow (never immediately). An auto-end instead charges on paused_until,
+      // after the Renewal Upcoming reminder (runRenewals).
+      const next = addDays(now, 1)
+      const out = await upd({ status: 'active', paused_until: null, next_charge_at: next })
+      await ev('Subscription Resumed', { next_charge_at: next.toISOString() }); return { subscription: out }
+    }
+    case 'reschedule': {
+      active()
+      const d = new Date(cmd.next_charge_at)
+      if (isNaN(+d) || d <= now) throw new DrError('invalid_date', 'next charge must be in the future')
+      if (d > addDays(now, 180)) throw new DrError('date_too_far', 'max 180 days ahead')
+      return { subscription: await upd({ next_charge_at: d }) }
+    }
+    case 'change_cadence': {
+      active()
+      const c = cmd.cadence_days
+      if (!Number.isInteger(c) || c > 365) throw new DrError('invalid_cadence', `cadence must be ${MIN_CADENCE_DAYS}..365 days`)
+      if (c < MIN_CADENCE_DAYS) throw new DrError('cadence_below_supply', 'Delivery cannot be more frequent than monthly') // floor (30d) applies to every subscription, multi_user included
+      const need = supplyDays(sub.items)
+      if (!sub.multi_user && c < need) throw new DrError('cadence_shorter_than_supply', `shipment covers ${need} days; cadence must be at least ${need}`)
+      return { subscription: await upd({ cadence_days: c, next_charge_at: addDays(now, c) }) }
+    }
+    case 'swap': {
+      active()
+      const key = (items: { sku: string; qty: number }[]) => items.map(i => `${i.sku}x${i.qty}`).sort().join('+')
+      const offers = await allOffers(container)
+      let match: { price: number; ship: number; offer: OfferVersion; tier: string; multi: boolean; cadence: number } | null = null
+      for (const o of offers) for (const t of o.tiers) if (t.subscription && key(t.subscription.renewal.items) === key(cmd.items)) {
+        const r = t.subscription.renewal
+        match = { price: r.price_minor, ship: r.shipping_minor, offer: o, tier: t.tier_id, multi: !!r.multi_user, cadence: r.cadence_days }
+        if (o.offer_id === sub.offer_id) break
+      }
+      if (!match) throw new DrError('swap_not_supported', 'no offered bundle matches the requested items')
+      const out = await upd({ items: cmd.items, renewal_price_minor: match.price, shipping_minor: match.ship, offer_id: match.offer.offer_id, offer_version: match.offer.version, tier_id: match.tier, multi_user: match.multi })
+      await ev('Product Swapped'); return { subscription: out }
+    }
+    case 'update_address': {
+      active()
+      const a = cmd.address
+      for (const k of ['first_name', 'last_name', 'address_1', 'city', 'postal_code', 'country_code'] as const) if (!a?.[k]) throw new DrError('invalid_address', `${k} required`)
+      if (!['es', 'fr'].includes(a.country_code)) throw new DrError('invalid_address', 'country must be es or fr')
+      return { subscription: await upd({ shipping_address: a }) }
+    }
+    case 'update_payment_method': {
+      active()
+      const ref = cmd.provider_setup_ref
+      if (!ref) throw new DrError('invalid_payment_method', 'provider_setup_ref required')
+      const patch: any = { payment_method_ref: ref, failed_attempts: 0, first_failed_at: null }
+      if (sub.status === 'past_due') { patch.status = 'active'; patch.next_charge_at = now }
+      const out = await upd(patch)
+      if (sub.status === 'past_due') await ev('Payment Recovered')
+      return { subscription: out }
+    }
+    case 'cancel': {
+      if (sub.status === 'cancelled') return { subscription: toDto(sub) }
+      const out = await upd({ status: 'cancelled', cancelled_at: now, cancel_reason: cmd.reason, next_charge_at: null })
+      await ev('Subscription Cancelled', { cancel_reason: cmd.reason }); return { subscription: out }
+    }
+    case 'accept_save_offer': {
+      active()
+      const offers = saveOffersFor(sub, undefined)
+      const sid = cmd.save_offer_id === 'swap' ? 'save-swap' : cmd.save_offer_id // legacy id
+      const o = offers.find(x => x.save_offer_id === sid)
+      if (!o) throw new DrError('save_offer_invalid', 'save offer not available', 404)
+      let out
+      if (o.kind === 'skip') out = await upd({ next_charge_at: addDays(new Date(sub.next_charge_at ?? now), sub.cadence_days), skipped_next: true })
+      else if (o.kind === 'pause') out = await upd({ status: 'paused', paused_until: addDays(now, 30), next_charge_at: addDays(now, 30) })
+      else if (o.kind === 'delay_30') out = await upd({ next_charge_at: addDays(new Date(sub.next_charge_at ?? now), 30) })
+      else if (o.kind === 'discount_next') out = await upd({ next_discount_percent: o.discount_percent })
+      else if (o.kind === 'slower_cadence') out = await upd({ cadence_days: sub.cadence_days + 30, next_charge_at: addDays(new Date(sub.next_charge_at ?? now), 30) })
+      else if (o.save_offer_id === 'save-swap') {
+        if (!cmd.items?.length) throw new DrError('items_required', 'save-swap needs the replacement items', 422)
+        out = (await applyCommand(container, sub, { type: 'swap', items: cmd.items }, now)).subscription
+      }
+      else if (o.save_offer_id === 'save-qty-1') {
+        // 1 pouch / month of the first product: resolved through the swap command so price/offer/tier come from a real published bundle.
+        const first = sub.items?.[0]
+        if (!first) throw new DrError('save_offer_invalid', 'subscription has no items', 409)
+        out = (await applyCommand(container, sub, { type: 'swap', items: [{ sku: first.sku, qty: 1 }] }, now)).subscription
+      }
+      else throw new DrError('save_offer_unsupported', 'swap via the swap command', 400)
+      await ev('Save Offer Accepted'); return { subscription: out }
+    }
+  }
+  throw new DrError('unknown_command', 'unknown command')
+}
+
+export function saveOffersFor(sub: any, reason?: CancelReason): SaveOffer[] {
+  const all: SaveOffer[] = [
+    { save_offer_id: 'skip', kind: 'skip' },
+    { save_offer_id: 'pause30', kind: 'pause' },
+    { save_offer_id: 'delay30', kind: 'delay_30' },
+    { save_offer_id: 'slower', kind: 'slower_cadence' },
+    { save_offer_id: 'discount_next', kind: 'discount_next', discount_percent: SAVE_DISCOUNT_PERCENT() },
+    { save_offer_id: 'save-qty-1', kind: 'swap_product' }, // drop to 1 pouch / month (ids aligned with datsites portal/sub-adapter.ts)
+    { save_offer_id: 'save-swap', kind: 'swap_product' }, // taste_or_format: customer picks the replacement via items (same id as datsites portal/sub-adapter.ts)
+  ]
+  const byReason: Record<string, string[]> = {
+    too_much_product: ['save-qty-1', 'skip', 'delay30', 'slower'], too_expensive: ['discount_next', 'slower', 'pause30'],
+    no_results: ['save-swap', 'pause30'], taste_or_format: ['save-swap', 'skip'], side_effect: ['pause30'], moving_or_travel: ['pause30', 'delay30'], other: ['skip', 'pause30'],
+  }
+  if (!reason) return all
+  return (byReason[reason] ?? byReason.other).map(id => all.find(o => o.save_offer_id === id)!).filter(Boolean) // reason order = presentation order
+}
+
+async function lifecycle(container: any, sub: any, name: any, extra: object = {}) {
+  return emitLifecycle(container, {
+    name, market: sub.market, locale: sub.locale, customer: { id: sub.customer_id, email: sub.email, marketing_consent: !!sub.marketing_consent },
+    subscription_id: sub.id, order_id: sub.origin_order_id, attribution_id: sub.attribution_id ?? undefined, currency: 'EUR', ...(sub.test ? { test: true } : {}), ...(sub.controlled_test ? { controlled_test: true } : {}), ...extra,
+    event_id: `${sub.id}:${name}:${randomUUID()}`,
+  } as any)
+}
+
+// ---------- renewals + dunning ----------
+export interface RenewalReport { charged: string[]; failed: string[]; cancelled: string[]; reminded: string[]; orders: string[] }
+
+/** One scheduler tick. `now` is injectable (fake clock). Idempotent per subscription + due date. */
+export async function runRenewals(container: any, now = new Date()): Promise<RenewalReport> {
+  const s = svc(container)
+  const report: RenewalReport = { charged: [], failed: [], cancelled: [], reminded: [], orders: [] }
+  const subs = await s.listDrSubscriptions({ status: ['active', 'past_due', 'paused'] })
+  for (const sub of subs) {
+    if (!sub.next_charge_at) continue
+    const due = new Date(sub.next_charge_at)
+    // reminder
+    if ((sub.status === 'active' || sub.status === 'paused') && due > now && due <= addDays(now, RENEWAL_REMINDER_DAYS_BEFORE) && (!sub.last_reminder_for || +new Date(sub.last_reminder_for) !== +due)) {
+      await s.updateDrSubscriptions({ id: sub.id, last_reminder_for: due })
+      await lifecycle(container, sub, 'Renewal Upcoming', { value_minor: sub.renewal_price_minor + sub.shipping_minor, renewal_index: sub.renewal_index + 1, next_charge_at: due.toISOString() }); report.reminded.push(sub.id)
+    }
+    if (due > now) continue
+    if (sub.status === 'paused' && sub.paused_until && new Date(sub.paused_until) > now) continue
+    const res = await renewOne(container, sub, now)
+    if (res.outcome === 'charged') { report.charged.push(sub.id); report.orders.push(res.order_id!) }
+    else if (res.outcome === 'cancelled') report.cancelled.push(sub.id)
+    else report.failed.push(sub.id)
+  }
+  return report
+}
+
+export async function renewOne(container: any, sub: any, now: Date): Promise<{ outcome: 'charged' | 'failed' | 'cancelled'; order_id?: string }> {
+  const s = svc(container)
+  const idx = sub.renewal_index + 1
+  if (sub.status === 'past_due' && sub.failed_attempts > DUNNING_RETRY_DAYS.length) {
+    await s.updateDrSubscriptions({ id: sub.id, status: 'cancelled', cancelled_at: now, cancel_reason: 'other', next_charge_at: null })
+    await lifecycle(container, sub, 'Subscription Cancelled', { cancel_reason: 'payment_failed' })
+    return { outcome: 'cancelled' }
+  }
+  const discount = sub.next_discount_percent ? Math.round((sub.renewal_price_minor * sub.next_discount_percent) / 100) : 0
+  const amount = sub.renewal_price_minor - discount + sub.shipping_minor
+  const key = `renewal:${sub.id}:${idx}:${sub.failed_attempts}`
+  const r = await chargeOffSession({ provider: sub.payment_provider, payment_method_ref: sub.payment_method_ref, amount_minor: amount, currency: 'EUR', email: sub.email, idempotency_key: key, description: `Ritora renewal ${idx}` })
+  if (r.ok) {
+    const order = await createRenewalOrder(container, sub, idx, amount - sub.shipping_minor, r.reference!, now)
+    const wasPastDue = sub.status === 'past_due'
+    await s.updateDrSubscriptions({ id: sub.id, status: 'active', renewal_index: idx, failed_attempts: 0, first_failed_at: null, next_charge_at: addDays(now, sub.cadence_days), next_discount_percent: null, skipped_next: false, paused_until: null })
+    if (wasPastDue) await lifecycle(container, sub, 'Payment Recovered', { order_id: order.id, renewal_index: idx })
+    await lifecycle(container, sub, 'Renewal Succeeded', { order_id: order.id, value_minor: amount, renewal_index: idx, items: sub.items.map((i: any) => ({ sku: i.sku, qty: i.qty, unit_minor: 0 })) })
+    return { outcome: 'charged', order_id: order.id }
+  }
+  // dunning
+  const attempts = sub.failed_attempts + 1
+  const firstFailed = sub.first_failed_at ? new Date(sub.first_failed_at) : now
+  await lifecycle(container, sub, 'Payment Failed', { failure: { code: r.error_code ?? 'unknown', attempt: attempts, involuntary: true }, renewal_index: idx, value_minor: amount })
+  // retries at +1d,+3d,+7d after each failure; after the last retry fails, grace until first failure + 14d, then cancel.
+  const retryDays = DUNNING_RETRY_DAYS[attempts - 1]
+  const nextAt = retryDays !== undefined ? addDays(now, retryDays) : addDays(firstFailed, DUNNING_CANCEL_AFTER_DAYS)
+  await s.updateDrSubscriptions({ id: sub.id, status: 'past_due', failed_attempts: attempts, first_failed_at: firstFailed, next_charge_at: nextAt })
+  return { outcome: 'failed' }
+}
+
+export async function createRenewalOrder(container: any, sub: any, idx: number, goodsMinor: number, reference: string, now: Date, metaExtra: Record<string, unknown> = {}) {
+  const query = container.resolve(ContainerRegistrationKeys.QUERY)
+  const regions = await container.resolve(Modules.REGION).listRegions({})
+  const region = regions.find((r: any) => r.metadata?.market === sub.market)
+  const [sc] = await container.resolve(Modules.SALES_CHANNEL).listSalesChannels({ name: 'Ritora' })
+  const lines = allocateLines(sub.items, goodsMinor)
+  const { data: variants } = await query.graph({ entity: 'variant', fields: ['id', 'sku', 'title', 'product.title'], filters: { sku: lines.map(l => l.sku) } })
+  const vm = Object.fromEntries(variants.map((v: any) => [v.sku, v]))
+  const a = sub.shipping_address
+  const addr = { first_name: a.first_name, last_name: a.last_name, address_1: a.address_1, address_2: a.address_2, city: a.city, postal_code: a.postal_code, province: a.province, country_code: a.country_code, phone: a.phone }
+  const { result: order } = await createOrdersWorkflow(container).run({
+    input: {
+      region_id: region.id, sales_channel_id: sc.id, currency_code: 'eur', email: sub.email, customer_id: sub.customer_id || undefined, status: 'pending',
+      shipping_address: addr, billing_address: addr,
+      items: lines.map(l => ({ variant_id: vm[l.sku].id, title: vm[l.sku].product?.title ?? l.sku, variant_sku: l.sku, quantity: l.qty, unit_price: l.unit_minor / 100, is_tax_inclusive: true, requires_shipping: true })),
+      shipping_methods: [{ name: sub.shipping_minor ? 'Standard shipping' : 'Free shipping', amount: sub.shipping_minor / 100, is_tax_inclusive: true }],
+      metadata: {},
+    } as any,
+  })
+  const total = goodsMinor + sub.shipping_minor
+  const meta = {
+    brand: DEFAULT_BRAND, display_id: brandDisplayId(order.display_id), is_renewal: true, renewal_index: idx, subscription_id: sub.id, finalized: true,
+    offer: { offer_id: sub.offer_id, version: sub.offer_version, tier_id: sub.tier_id, purchase: 'subscription' }, market: sub.market, locale: sub.locale,
+    attribution_id: sub.attribution_id, attribution: sub.attribution, experiment: sub.experiment, payment_provider: sub.payment_provider, seller_entity: sub.seller_entity ?? sellerEntity(sub.payment_provider), payment_reference: reference,
+    total_minor: total, tax_included_minor: vatIncluded(total, vatRate(sub.market)), paid_at: now.toISOString(), ...(sub.test ? { test: true } : {}), ...(sub.controlled_test ? { controlled_test: true } : {}), ...metaExtra,
+  }
+  // flags also top-level on the order (cheap purge/list + fulfilment guard); renewals of test subscriptions stay test
+  await container.resolve(Modules.ORDER).updateOrders(order.id, { metadata: { ...(sub.test ? { test: true } : {}), ...(sub.controlled_test ? { controlled_test: true } : {}), dr: meta } })
+  return { ...order, metadata: { dr: meta } }
+}
+
+// ---------- payment method update ----------
+export async function paymentMethodSetup(container: any, sub: any) {
+  if (sub.payment_provider === 'manual_test') return { provider: 'manual_test', client_secret: `manual_test:ok:setup_${sub.id}` }
+  if (sub.payment_provider === 'stripe') {
+    const key = process.env.STRIPE_API_KEY
+    if (!key) throw new DrError('provider_not_configured', 'Stripe is not configured', 503)
+    const { default: Stripe } = await import('stripe')
+    const stripe = new Stripe(key)
+    let customer = sub.provider_customer_ref || String(sub.payment_method_ref).split('|')[0]
+    if (!customer) customer = (await stripe.customers.create({ email: sub.email, metadata: { subscription_id: sub.id } })).id
+    const si = await stripe.setupIntents.create({ customer, usage: 'off_session', automatic_payment_methods: { enabled: true } })
+    return { provider: 'stripe', client_secret: si.client_secret ?? undefined }
+  }
+  if (sub.payment_provider === 'paypal') {
+    const t = await paypalApi('/v3/vault/setup-tokens', { method: 'POST', body: { payment_source: { paypal: { usage_type: 'MERCHANT', usage_pattern: 'SUBSCRIPTION_POSTPAID', experience_context: { return_url: process.env.PAYPAL_RETURN_URL ?? 'https://ritora.shop/account', cancel_url: process.env.PAYPAL_RETURN_URL ?? 'https://ritora.shop/account' } } } } })
+    return { provider: 'paypal', approval_url: t.links?.find((l: any) => l.rel === 'approve')?.href }
+  }
+  if (sub.payment_provider === 'airwallex') {
+    const it = await awxCreateIntent({ amount_minor: 100, currency: 'EUR', request_id: `setup:${sub.id}:${Date.now()}`, merchant_order_id: `setup:${sub.id}`, customer_id: String(sub.payment_method_ref).replace(/^awx:/, '').split('|')[0] })
+    return { provider: 'airwallex', client_secret: it.client_secret, intent_id: it.id }
+  }
+  throw new DrError('provider_unknown', 'unknown provider')
+}

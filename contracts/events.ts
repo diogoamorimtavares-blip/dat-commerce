@@ -18,7 +18,7 @@ export interface LifecycleEvent {
   brand: 'ritora'
   market: 'es' | 'fr'
   locale: string
-  customer: { id: string; email: string; marketing_consent: boolean; first_name?: string }
+  customer: { id: string; email: string; marketing_consent: boolean; first_name?: string; last_name?: string; phone?: string; postal_code?: string; city?: string; country_code?: string }
   order_id?: string
   subscription_id?: string
   value_minor?: number
@@ -28,6 +28,14 @@ export interface LifecycleEvent {
   renewal_index?: number           // 0 = first order, 1 = first renewal …
   failure?: { code: string; attempt: number; involuntary: true }
   cancel_reason?: string
+  /** Checkout URL (not the landing path) — Meta CAPI event_source_url. */
+  event_source_url?: string
+  /** Isolated test-order mode (DR_TEST_TOKEN). test=true: manual_test payment, never fulfilled/CAPI(unless META_TEST_EVENT_CODE)/Klaviyo/GA4. controlled_test=true: real payment, same exclusions, held from fulfilment until released. */
+  test?: boolean
+  controlled_test?: boolean
+  /** Meta event_id the browser pixel must reuse: 'Order Placed' -> purchase_event_id, 'Subscription Started' -> subscribe_event_id. */
+  /** ISO. On 'Subscription Resumed' (manual resume => now+1d), 'Subscription Paused', 'Renewal Upcoming'. */
+  next_charge_at?: string
   attribution_id?: string
   /** Required on 'Checkout Started' and 'Order Placed' (analytics attributes one-time orders too). */
   attribution?: import('./attribution').AttributionRecord

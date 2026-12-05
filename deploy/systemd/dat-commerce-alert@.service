@@ -1,0 +1,6 @@
+[Unit]
+Description=Alert on failure of %i
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/dat-commerce/repo/scripts/ops/notify.sh 🛑 "unit %i failed"
