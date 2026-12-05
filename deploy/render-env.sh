@@ -30,7 +30,7 @@ done
 for k in POSTGRES_PASSWORD REDIS_PASSWORD JWT_SECRET COOKIE_SECRET; do
   [ -n "${V[$k]:-}" ] || { echo "missing $k: run deploy/gen-secrets.sh" >&2; exit 1; }; done
 # Production guardrails: never the manual test provider, never test-mode keys, fulfilment defaults to none, no SHOPIFY_*.
-if [ "$ENVN" = production ]; then
+if [ "$ENVN" = production ] || [ "${V[DC_LIVE]:-}" = 1 ]; then   # DC_LIVE=1 marks a promoted (live) staging stack
   [ -z "${V[DR_ALLOW_MANUAL_TEST]:-}" ] || { echo "refusing: DR_ALLOW_MANUAL_TEST must never be set in production" >&2; exit 1; }
   [ -n "${V[DR_BFF_SECRET]:-}" ] || { echo "missing DR_BFF_SECRET: run deploy/gen-secrets.sh production" >&2; exit 1; }
   case "${V[STRIPE_API_KEY]:-}" in sk_test_*|rk_test_*) echo "refusing: test-mode Stripe key in production" >&2; exit 1;; esac
