@@ -48,6 +48,8 @@ export interface LifecycleEvent {
   refund?: { refund_id: string; amount_minor: number; reason?: string; full: boolean; source: 'admin' | 'medusa_admin' | 'webhook' }
   /** 'Dispute Opened'. */
   dispute?: { dispute_id: string; amount_minor: number; reason?: string; status?: string }
+  /** 'Order Fulfilled': carrier tracking from the Supply shipment notice, when it has it. */
+  tracking?: { url?: string; number?: string; carrier?: string }
   /** 'Payment Action Required': where the customer authenticates the pending renewal (DR_PAYMENT_ACTION_URL). */
   action_url?: string
   /** Required on 'Checkout Started' and 'Order Placed' (analytics attributes one-time orders too). */

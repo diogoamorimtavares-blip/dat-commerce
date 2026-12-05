@@ -53,7 +53,7 @@ describe('klaviyo', () => {
     const run = (ev: any = {}) => (klaviyo as any)({ event: { data: { ...base, ...ev } } })
     delete process.env.KLAVIYO_PRIVATE_KEY; await run(); expect(calls).toHaveLength(0)
     process.env.KLAVIYO_PRIVATE_KEY = 'pk_x'; await run({ test: true }); await run({ controlled_test: true }); expect(calls).toHaveLength(0)
-    await run(); expect(calls).toHaveLength(1); expect(calls[0][0]).toBe('https://a.klaviyo.com/api/events/'); expect(calls[0][1].headers.Authorization).toBe('Klaviyo-API-Key pk_x')
+    await run({ customer: { ...base.customer, marketing_consent: false } }); expect(calls).toHaveLength(1); expect(calls[0][0]).toBe('https://a.klaviyo.com/api/events/'); expect(calls[0][1].headers.Authorization).toBe('Klaviyo-API-Key pk_x')
     global.fetch = real; delete process.env.KLAVIYO_PRIVATE_KEY
   })
 })
