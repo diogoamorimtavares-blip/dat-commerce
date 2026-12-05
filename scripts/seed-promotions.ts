@@ -11,11 +11,11 @@ import type { ExecArgs } from '@medusajs/framework/types'
 import { seedPromotions, type PromoSeed } from '../src/lib/seed-promotions'
 
 export const RITORA_PROMOTIONS: PromoSeed[] = [
-  // 10 % off the order (products + shipping), first order only (renewals at the normal price)
+  // owner-confirmed values (2026-12-05). 10 % off the order (products + shipping), first order only (renewals at the normal price)
   { code: '10OFF', type: 'percentage', value: 10, target: 'order', renewals: false },
   // 20 % off the order, first order only
   { code: 'EXTRA20', type: 'percentage', value: 20, target: 'order', renewals: false },
-  // welcome code: 10 % (ASSUMPTION — owner to confirm), first order only, once per customer email
+  // welcome code (Klaviyo welcome flow): 10 %, first order only, once per customer email — owner-confirmed 2026-12-05
   { code: 'WELCOME', type: 'percentage', value: 10, target: 'order', renewals: false, per_customer_limit: 1 },
 ]
 

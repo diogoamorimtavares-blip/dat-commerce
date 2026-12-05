@@ -60,8 +60,8 @@ Klaviyo / Meta CAPI values are the amount actually charged. Codes are shared and
 matched case-insensitively after trimming ("10off", " Welcome " = 10OFF / WELCOME).
 
 **Seed the standard codes** (idempotent: creates missing codes, never edits an existing one; values at the top of
-`scripts/seed-promotions.ts`): `10OFF` 10 % off the order, `EXTRA20` 20 %, `WELCOME` 10 % once per customer email (the
-WELCOME value is an assumption the owner confirms). All first-order only, Ritora sales channel, EUR.
+`scripts/seed-promotions.ts`): `10OFF` 10 % off the order, `EXTRA20` 20 %, `WELCOME` 10 % once per customer email (values
+owner-confirmed 2026-12-05; WELCOME is the Klaviyo welcome-flow code). All first-order only, Ritora sales channel, EUR.
 ```
 cd /opt/dat-commerce/app && docker compose -p dc-staging exec server npx medusa exec ./scripts/seed-promotions.js
 # local / dev: npm run seed:promotions
