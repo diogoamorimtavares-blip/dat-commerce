@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { ContainerRegistrationKeys, Modules, ProductStatus } from '@medusajs/framework/utils'
 import {
-  createApiKeysWorkflow, createProductsWorkflow, createRegionsWorkflow, createSalesChannelsWorkflow,
+  createApiKeysWorkflow, createInventoryItemsWorkflow, createInventoryLevelsWorkflow, createProductsWorkflow, createRegionsWorkflow, createSalesChannelsWorkflow,
   createShippingOptionsWorkflow, createShippingProfilesWorkflow, createStockLocationsWorkflow,
   createTaxRegionsWorkflow, linkSalesChannelsToApiKeyWorkflow, linkSalesChannelsToStockLocationWorkflow,
   updateStoresWorkflow,
@@ -58,6 +58,52 @@ const PRODUCTS = [
   { handle: 'ritora-relax', title: 'Ritora Relax', sku: 'RIT-RELAX-POUCH-30', format: 'gummy', servings: 30, price: 3999 },
   { handle: 'ritora-metabolism', title: 'Ritora Metabolism', sku: 'RIT-METAB-POUCH-30', format: 'gummy', servings: 30, price: 3999 },
 ]
+
+/** Initial stocked quantity for a NEW inventory level (env RITORA_INITIAL_STOCK, default 0). Existing levels are never touched. */
+export function initialStockQuantity(raw = process.env.RITORA_INITIAL_STOCK): number {
+  const n = Number(raw)
+  return raw !== undefined && raw !== '' && Number.isInteger(n) && n >= 0 ? n : 0
+}
+
+/**
+ * Inventory tracking ON (as in production): one inventory item per pouch SKU (RIT-RELAX-POUCH-30 / RIT-METAB-POUCH-30), linked to
+ * its variant with required_quantity 1, stocked at the Portugal warehouse. The Routine offer sells both SKUs as lines, so it draws
+ * from both items. Idempotent: reuses an item by SKU, creates a missing level at `initialStockQuantity()`, never changes a level's
+ * quantity, and only links / flags a variant that is not already managed.
+ */
+export async function ensureRitoraInventory(container: any, locationId: string, qty = initialStockQuantity()): Promise<Record<string, string>> {
+  const inventory = container.resolve(Modules.INVENTORY)
+  const ids: Record<string, string> = {}
+  for (const p of PRODUCTS) {
+    let [item] = await inventory.listInventoryItems({ sku: p.sku })
+    if (!item) {
+      ;[item] = (await createInventoryItemsWorkflow(container).run({
+        input: { items: [{ sku: p.sku, title: p.title, requires_shipping: true, location_levels: [{ location_id: locationId, stocked_quantity: qty }] }] },
+      })).result
+      log(`inventory item ${p.sku} created (${qty} at Portugal warehouse)`)
+    } else {
+      const [lvl] = await inventory.listInventoryLevels({ inventory_item_id: item.id, location_id: locationId })
+      if (!lvl) await createInventoryLevelsWorkflow(container).run({ input: { inventory_levels: [{ inventory_item_id: item.id, location_id: locationId, stocked_quantity: qty }] } })
+    }
+    ids[p.sku] = item.id
+  }
+  return ids
+}
+
+/** Existing variants (seeded before inventory tracking): manage_inventory true + link to the SKU's item, if not already linked. */
+async function linkExistingVariants(container: any, itemIds: Record<string, string>) {
+  const query = container.resolve(ContainerRegistrationKeys.QUERY)
+  const link = container.resolve(ContainerRegistrationKeys.LINK)
+  const prod = container.resolve(Modules.PRODUCT)
+  const { data } = await query.graph({ entity: 'variant', fields: ['id', 'sku', 'manage_inventory', 'inventory_items.inventory_item_id'], filters: { sku: Object.keys(itemIds) } })
+  for (const v of data) {
+    if (!(v.inventory_items ?? []).some((i: any) => i?.inventory_item_id)) {
+      await link.create({ [Modules.PRODUCT]: { variant_id: v.id }, [Modules.INVENTORY]: { inventory_item_id: itemIds[v.sku] }, data: { required_quantity: 1 } })
+      log(`variant ${v.sku} linked to inventory`)
+    }
+    if (!v.manage_inventory) await prod.updateProductVariants(v.id, { manage_inventory: true })
+  }
+}
 
 export async function seedRitora(container: any) {
   const query = container.resolve(ContainerRegistrationKeys.QUERY)
@@ -155,7 +201,8 @@ export async function seedRitora(container: any) {
     await createShippingOptionsWorkflow(container).run({ input: [mk('Free shipping', 'ship-free', 0), mk('Standard shipping 3.90', 'ship-390', 3.9)] as any })
   }
 
-  // 6. products (format is metadata; not inventory-managed — stock truth lives in DAT Supply)
+  // 6. inventory items + levels, then products (format is metadata; inventory-managed, required_quantity 1 per pouch)
+  const itemIds = await ensureRitoraInventory(container, loc.id)
   const prod = container.resolve(Modules.PRODUCT)
   const have = new Set((await prod.listProducts({})).map((p: any) => p.handle))
   const [profile] = await fulfillment.listShippingProfiles({ type: 'default' })
@@ -167,11 +214,12 @@ export async function seedRitora(container: any) {
         sales_channels: [{ id: sc.id }],
         options: [{ title: 'Pack', values: ['Pouch 30'] }],
         metadata: { brand: 'ritora', format: p.format, servings_per_pack: p.servings, supply_days: p.servings },
-        variants: [{ title: 'Pouch 30', sku: p.sku, manage_inventory: false, options: { Pack: 'Pouch 30' },
+        variants: [{ title: 'Pouch 30', sku: p.sku, manage_inventory: true, inventory_items: [{ inventory_item_id: itemIds[p.sku], required_quantity: 1 }], options: { Pack: 'Pouch 30' },
           prices: [{ amount: p.price / 100, currency_code: 'eur' }] }],
       }] },
     })
   }
+  await linkExistingVariants(container, itemIds)
   await attachPackImages(container)
   await ensureTaxInclusivePrices(container)
   log(`done. channel=${sc.id} publishable_key=${pk.token}`)
