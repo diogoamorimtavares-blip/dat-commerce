@@ -1,0 +1,27 @@
+import type { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
+import { timingSafeEqual } from 'node:crypto'
+import { DrError } from '../../../lib/offers'
+
+export async function handle(res: MedusaResponse, fn: () => Promise<unknown>, status = 200) {
+  try {
+    res.status(status).json((await fn()) as any)
+  } catch (e: any) {
+    if (e instanceof DrError) return res.status(e.status).json({ code: e.code, message: e.message })
+    console.error('[dr]', e)
+    res.status(500).json({ code: 'internal_error', message: e?.message ?? 'error' })
+  }
+}
+
+/** Pilot auth: server-to-server from the datsites BFF. Trust x-dr-customer-* only when x-dr-bff-secret matches DR_BFF_SECRET. */
+export function bffCustomer(req: MedusaRequest): { id?: string; email?: string } {
+  const secret = process.env.DR_BFF_SECRET
+  const got = String(req.headers['x-dr-bff-secret'] ?? '')
+  const ok = !!secret && got.length === secret.length && timingSafeEqual(Buffer.from(got), Buffer.from(secret))
+  if (!ok) throw new DrError('unauthorized', 'invalid BFF credentials', 401)
+  const id = String(req.headers['x-dr-customer-id'] ?? '') || undefined
+  const email = String(req.headers['x-dr-customer-email'] ?? '').toLowerCase() || undefined
+  if (!id && !email) throw new DrError('unauthorized', 'customer identity required', 401)
+  return { id, email }
+}
+
+export const scId = (req: any): string | undefined => req.publishable_key_context?.sales_channel_ids?.[0]
