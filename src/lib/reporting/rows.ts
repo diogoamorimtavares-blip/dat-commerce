@@ -62,6 +62,13 @@ export function purchaseType(f: OrderFact): 'subscription' | 'one_time' {
 /** Charged amount. DR orders record total_minor at finalisation (checkout) / creation (renewal, upsell); else the Medusa total. */
 export const grossOf = (f: OrderFact) => (Number.isFinite(Number(f.meta?.total_minor)) && f.meta?.total_minor !== null && f.meta?.total_minor !== undefined ? Math.round(Number(f.meta.total_minor)) : f.total_minor)
 export const refundedOf = (f: OrderFact) => f.refunds.reduce((n, r) => n + r.amount_minor, 0)
+/** Discount code(s) on the order: the customer-entered code, else every applied promotion (automatic ones included), comma-joined. */
+export const promoCodeOf = (f: Pick<OrderFact, 'meta'>): string | null => {
+  const m = f.meta ?? {}
+  if (m.promo_code) return String(m.promo_code)
+  const codes: string[] = Array.isArray(m.promo_codes) ? m.promo_codes : Array.isArray(m.promotions) ? m.promotions.map((p: any) => p?.code).filter(Boolean) : []
+  return codes.length ? codes.join(',') : null
+}
 /** Renewal save-offer discounts are recorded on the order (dr.discount_minor); checkout promotions come from Medusa. */
 export const discountOf = (f: OrderFact) => Number(f.meta?.discount_minor ?? 0) || Number(f.meta?.promotion?.discount_minor ?? 0) || f.discount_minor
 /**
@@ -69,6 +76,8 @@ export const discountOf = (f: OrderFact) => Number(f.meta?.discount_minor ?? 0) 
  * dr.promo_code on the order snapshot, else the Medusa promotion codes linked to the order. null when none.
  */
 export function discountCodeOf(f: Pick<OrderFact, 'meta' | 'promotion_codes'>): string | null {
+  const pc = promoCodeOf(f)
+  if (pc) return pc
   const m = f.meta ?? {}
   const c = m.discount_code ?? m.promotion?.code ?? m.promo_code ?? (Array.isArray(m.promotions) ? m.promotions.map((x: any) => x?.code).filter(Boolean).join(',') : null)
   if (c) return String(c)
@@ -131,7 +140,8 @@ export function orderRow(f: OrderFact, o: RowOpts = {}) {
     units: f.items.reduce((n, i) => n + i.qty, 0),
     currency: 'EUR',
     gross_minor: gross, gross: dec(gross),
-    discount_minor: discountOf(f), discount: dec(discountOf(f)), discount_code: discountCodeOf(f),
+    discount_minor: discountOf(f), discount_code: discountCodeOf(f),
+    promo_code: promoCodeOf(f),
     shipping_minor: f.shipping_minor, shipping: dec(f.shipping_minor),
     vat_minor: f.tax_minor,
     refunded_minor: refunded, refunded: dec(refunded),

@@ -1,10 +1,10 @@
-/** Seller (merchant-of-record) entity per payment provider, for reconciliation. Values: uk | hk. */
+/** Seller (merchant-of-record) entity per payment provider, for reconciliation. Values: pt | uk | hk (pt = the Portuguese RITORA Stripe account, hk = DAT Global Services Limited / Airwallex). */
 export type ProviderId = 'stripe' | 'paypal' | 'airwallex' | 'manual_test'
 export interface Routing { order?: string[]; entity?: Record<string, string | undefined> }
 /** Entity for a provider: explicit routing (funnel/market) first, else env DR_PAYMENT_ENTITY_<PROVIDER>. */
 export function sellerEntity(provider: string, routing?: Routing): string | null {
   const v = (routing?.entity?.[provider] ?? process.env[`DR_PAYMENT_ENTITY_${provider.toUpperCase()}`])?.trim().toLowerCase()
-  return v === 'uk' || v === 'hk' ? v : null // anything else is a config error: ignored rather than stamped on money records
+  return v === 'pt' || v === 'uk' || v === 'hk' ? v : null // anything else is a config error: ignored rather than stamped on money records
 }
 /** Checkout success redirect: DR_CHECKOUT_SUCCESS_URL with the checkout session token appended (?session_token=<id>). */
 export function successUrl(sessionToken: string): string {

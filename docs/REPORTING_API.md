@@ -113,7 +113,7 @@ Primary key `order_id`; date column `date` (order date, UTC).
 `order_id, display_id, created_at, updated_at, date, brand, market, customer_id, email_sha256, [email], is_new_customer, offer_id,
 offer_version, tier_id, purchase_type (subscription|one_time), funnel_id, funnel_version, checkout_variant, experiment_arm,
 is_renewal, renewal_index, subscription_id, is_post_purchase, parent_order_id, units, currency, gross_minor, gross,
-discount_minor, discount, discount_code, shipping_minor, shipping, vat_minor, refunded_minor, refunded, net_minor, net, provider,
+discount_minor, discount_code, promo_code, shipping_minor, shipping, vat_minor, refunded_minor, refunded, net_minor, net, provider,
 provider_reference, seller_entity, is_test, utm_source, utm_medium, utm_campaign, utm_content, utm_term, fbclid, gclid,
 has_fbc, has_fbp, ad_id, adset_id, campaign_id, creative_id, landing_path, referrer, first_touch_utm_source,
 first_touch_utm_campaign, attribution_id`
@@ -132,12 +132,16 @@ first_touch_utm_campaign, attribution_id`
   touch**. `fbc` / `fbp` are reported as presence flags only. Client IP and user agent are stored for Meta CAPI but never
   returned.
 - Renewals inherit the subscription's attribution, so renewal revenue is attributable to the acquiring ad.
-- `discount_code`: the coupon / promotion code of the order, tolerant of where the promotions stream records it
-  (`dr.discount_code`, `dr.promotion.code`, `dr.promo_code` on the order snapshot, else the Medusa promotions linked to the
-  order); `null` when none. `discount_minor` is Medusa's order `discount_total` unless the snapshot records `dr.discount_minor`
-  / `dr.promotion.discount_minor`.
-- A renewal's save-offer discount shows in `discount` only when the order records `dr.discount_minor`; today the renewal is
-  charged and recorded at the discounted price, so `gross` is correct and `discount` reads 0.
+- Checkout discount codes (Medusa Promotions): `discount_minor` is the promotion discount Medusa applied (recorded on the order as
+  `dr.discount_minor`) and `promo_code` the code (the customer-entered code, else the applied automatic promotions,
+  comma-joined; null = none). `gross` is already after the discount. A renewal discounted by a renewal-flagged promotion
+  records the same two fields. (Orders carry `discount_minor` only, no decimal `discount` column, to stay within
+  Reportslayer's 60-column limit with `pii=1`; divide by 100 for euros.)
+- `discount_code`: the same code, read tolerantly (`dr.promo_code` / `promo_codes`, `dr.discount_code`, `dr.promotion.code`,
+  else the Medusa promotions linked to the order via `order_promotion`); `null` when none. Use `discount_code` in
+  Reportslayer; `promo_code` stays for compatibility. Also on `/costs` and `/subscriptions` (first order's code).
+- A renewal's save-offer discount shows in `discount_minor` only when the order records `dr.discount_minor`; today the renewal is
+  charged and recorded at the discounted price, so `gross` is correct and `discount_minor` reads 0.
 
 ### `/reporting/v1/subscriptions`: one row per subscription
 Primary key `subscription_id`; date column `created_date` (or `updated_at` with `date_field=updated_at`).

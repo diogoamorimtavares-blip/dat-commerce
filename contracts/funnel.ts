@@ -40,7 +40,7 @@ export function validateFunnel(f: FunnelVersion): string[] {
   else if (!f.offer_ids.includes(f.default_offer_id)) e.push(`${f.funnel_id}: default_offer_id must be one of offer_ids`)
   if (!f.checkout_variant || !/^[a-z0-9_]+@\d+$/.test(f.checkout_variant)) e.push(`${f.funnel_id}: checkout_variant must look like "standard@1"`)
   const chk = (label: string, o?: object) => { for (const k of Object.keys(o ?? {})) if (!PROVIDERS.includes(k)) e.push(`${f.funnel_id}: unknown provider ${k} in ${label}`) }
-  const ents = (label: string, o?: Record<string, string>) => { for (const [k, v] of Object.entries(o ?? {})) if (v !== 'uk' && v !== 'hk') e.push(`${f.funnel_id}: ${label}.${k} must be uk|hk`) }
+  const ents = (label: string, o?: Record<string, string>) => { for (const [k, v] of Object.entries(o ?? {})) if (v !== 'pt' && v !== 'uk' && v !== 'hk') e.push(`${f.funnel_id}: ${label}.${k} must be pt|uk|hk`) }
   const order = (label: string, a?: string[]) => { for (const p of a ?? []) if (!PROVIDERS.includes(p)) e.push(`${f.funnel_id}: unknown provider ${p} in ${label}`) }
   const p = f.payment
   if (p) {

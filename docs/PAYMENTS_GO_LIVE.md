@@ -9,7 +9,12 @@ Then redeploy: `bash deploy/deploy.sh staging <ref>` (runs `medusa db:migrate`, 
 `dr_payment_webhook` and `dr_subscription.payment_action`).
 
 Routing is unchanged: `DR_PAYMENT_PROVIDER_ORDER` (default `stripe,airwallex,paypal`) and
-`DR_PAYMENT_ENTITY_STRIPE|_PAYPAL|_AIRWALLEX` (`uk` / `hk`). A provider is offered only when its keys are set.
+`DR_PAYMENT_ENTITY_STRIPE|_PAYPAL|_AIRWALLEX` (`pt` / `uk` / `hk`). A provider is offered only when its keys are set.
+
+Seller entity per provider (owner, 2026-12-07): **Stripe = the Portuguese RITORA account → `DR_PAYMENT_ENTITY_STRIPE=pt`**;
+**Airwallex = the Hong Kong account (DAT Global Services Limited) → `DR_PAYMENT_ENTITY_AIRWALLEX=hk`**; PayPal: set
+`DR_PAYMENT_ENTITY_PAYPAL` to the company that owns the PayPal account. The entity is stamped on every order, subscription
+and ledger row (`seller_entity`) for reconciliation; any other value is ignored (logged as unattributed).
 
 ## 1. Stripe (launch-critical)
 
