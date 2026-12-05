@@ -132,6 +132,9 @@ export interface InitPaymentRequest {
   provider: PaymentProviderId
   idempotency_key: string
   subscription_consent?: { accepted: true; text_key: string; shown_at: string } // REQUIRED when purchase = subscription
+  /** Optional: true when the buyer used an express wallet button (Apple Pay / Google Pay / PayPal express). Reporting only
+   *  (funnel_daily checkout_type=express); never changes price, consent or routing. */
+  express?: boolean
 }
 export interface InitPaymentResponse {
   provider: PaymentProviderId
@@ -142,7 +145,7 @@ export interface InitPaymentResponse {
   paypal_order_id?: string
   /** Airwallex: PaymentIntent id + client_secret (client confirms with payment_consent {next_triggered_by:'merchant', merchant_trigger_reason:'scheduled'} when subscription) */
   intent_id?: string
-  /** merchant-of-record entity for this provider (uk|hk), for reconciliation */
+  /** merchant-of-record entity for this provider (pt|uk|hk), for reconciliation */
   seller_entity?: string
   publishable_key?: string
   quote: Quote                    // re-quoted server-side; UI must re-render if changed

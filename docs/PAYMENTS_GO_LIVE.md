@@ -1,7 +1,7 @@
 # Payments go-live (Ritora, EUR, ES/FR)
 
 What the owner must do per provider before real money moves. Everything else (code, migrations, webhook handlers,
-ledger, reconciliation) ships with the payments PR. API host: `https://medusa-staging.datops.dev`.
+ledger, reconciliation) ships with the payments PR. API host: `https://medusa.datops.dev`.
 
 Put every value in **`/opt/dat-commerce/secrets/staging.env`** on the VPS, or as one-value files in
 `/opt/dat-commerce/secrets/<name>` (names below; `deploy/render-env.sh` reads both). Never in git, never in chat.
@@ -9,7 +9,12 @@ Then redeploy: `bash deploy/deploy.sh staging <ref>` (runs `medusa db:migrate`, 
 `dr_payment_webhook` and `dr_subscription.payment_action`).
 
 Routing is unchanged: `DR_PAYMENT_PROVIDER_ORDER` (default `stripe,airwallex,paypal`) and
-`DR_PAYMENT_ENTITY_STRIPE|_PAYPAL|_AIRWALLEX` (`uk` / `hk`). A provider is offered only when its keys are set.
+`DR_PAYMENT_ENTITY_STRIPE|_PAYPAL|_AIRWALLEX` (`pt` / `uk` / `hk`). A provider is offered only when its keys are set.
+
+Seller entity per provider (owner, 2026-12-07): **Stripe = the Portuguese RITORA account → `DR_PAYMENT_ENTITY_STRIPE=pt`**;
+**Airwallex = the Hong Kong account (DAT Global Services Limited) → `DR_PAYMENT_ENTITY_AIRWALLEX=hk`**; PayPal: set
+`DR_PAYMENT_ENTITY_PAYPAL` to the company that owns the PayPal account. The entity is stamped on every order, subscription
+and ledger row (`seller_entity`) for reconciliation; any other value is ignored (logged as unattributed).
 
 ## 1. Stripe (launch-critical)
 
@@ -20,8 +25,8 @@ Routing is unchanged: `DR_PAYMENT_PROVIDER_ORDER` (default `stripe,airwallex,pay
 | `STRIPE_WEBHOOK_SECRET` | `stripe_webhook_secret` | written by the script below |
 
 1. Register / update the webhook (never prints the key or the secret; on an existing endpoint it updates the event list):
-   `bash deploy/stripe-webhook.sh staging https://medusa-staging.datops.dev`
-   Endpoint: `https://medusa-staging.datops.dev/hooks/payment/stripe_stripe`. Events: `payment_intent.succeeded`,
+   `bash deploy/stripe-webhook.sh staging https://medusa.datops.dev`
+   Endpoint: `https://medusa.datops.dev/hooks/payment/stripe_stripe`. Events: `payment_intent.succeeded`,
    `.amount_capturable_updated`, `.payment_failed`, `.partially_funded`, `.requires_action`, `.canceled`,
    `charge.succeeded`, `charge.updated`, `charge.refunded`, `charge.refund.updated`, `refund.created`, `refund.updated`,
    `charge.dispute.created`, `.updated`, `.closed`, `payout.paid`. Then redeploy.
@@ -49,7 +54,7 @@ Routing is unchanged: `DR_PAYMENT_PROVIDER_ORDER` (default `stripe,airwallex,pay
 1. developer.paypal.com > Apps & Credentials > **Live** > your app: enable **Accept payments**, **Vault / Save payment
    methods** (needed for subscription renewals and one-click upsells; may need PayPal account approval for "reference
    transactions / vaulting"), and **Refunds** (on by default).
-2. Same app > Webhooks > Add webhook: `https://medusa-staging.datops.dev/hooks/payment/paypal_paypal`, events
+2. Same app > Webhooks > Add webhook: `https://medusa.datops.dev/hooks/payment/paypal_paypal`, events
    `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`,
    `PAYMENT.CAPTURE.REVERSED`, `CUSTOMER.DISPUTE.CREATED`, `CUSTOMER.DISPUTE.UPDATED`, `CUSTOMER.DISPUTE.RESOLVED`.
    Copy the Webhook ID into `PAYPAL_WEBHOOK_ID`; redeploy.
@@ -63,7 +68,7 @@ Routing is unchanged: `DR_PAYMENT_PROVIDER_ORDER` (default `stripe,airwallex,pay
 | `AIRWALLEX_ENV` | (env) | `prod` (anything else = demo host) |
 | `AIRWALLEX_WEBHOOK_SECRET` | `airwallex_webhook_secret` | the webhook's secret from step 1 |
 
-1. Airwallex web app > Developer > Webhooks > Add: `https://medusa-staging.datops.dev/hooks/payment/airwallex_airwallex`,
+1. Airwallex web app > Developer > Webhooks > Add: `https://medusa.datops.dev/hooks/payment/airwallex_airwallex`,
    events `payment_intent.succeeded`, `payment_intent.requires_customer_action`, `payment_intent.cancelled`,
    `refund.received`, `refund.accepted`, `refund.settled`, `refund.failed`, all `payment_dispute.*`. Copy the secret.
 2. Enable card-on-file (merchant-initiated, scheduled) for the account so renewal consents work.

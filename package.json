@@ -10,6 +10,7 @@
     "seed:promotions": "medusa exec ./scripts/seed-promotions.ts",
     "test-orders": "medusa exec ./scripts/test-orders.ts",
     "reporting-keys": "medusa exec ./scripts/reporting-keys.ts",
+    "reporting-costs": "medusa exec ./scripts/reporting-costs.ts",
     "start": "medusa start",
     "dev": "medusa develop",
     "smoke": "tsx scripts/smoke.ts",

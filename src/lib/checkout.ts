@@ -12,6 +12,7 @@ import type {
 import { DEFAULT_BRAND, brandDisplayId, vatRate } from './brand'
 import { DrError, addDays, allocateLines, pickOfferVersion, resolveTerms, vatIncluded, findTier } from './offers'
 import { checkoutStartedWithEmail, emitLifecycle } from './events'
+import { recordFunnelStep } from './funnel-events'
 import { sellerEntity, successUrl } from './entities'
 import { createSubscriptionFromOrder, vaultRef } from './subscriptions'
 import { getFunnel, routingOf } from './funnels'
@@ -35,6 +36,8 @@ export interface DrCartMeta {
   client_ip?: string; client_ua?: string; checkout_url?: string
   test?: boolean; controlled_test?: boolean
   order_id?: string; complete_key?: string
+  /** true when payment was initialised from an express wallet button (InitPaymentRequest.express) — reporting only. */
+  express?: boolean
   /** The customer-entered discount code applied to this cart (stored spelling); Medusa holds the adjustments. */
   promo_code?: string | null
   checkout_started_identified?: boolean
@@ -275,6 +278,7 @@ export async function updateSession(container: any, id: string, req: UpdateSessi
       promotion_error = { code: e.promoCode, promo_code: dr.promo_code }
     }
   }
+  if (req.shipping_address?.address_1) await recordFunnelStep(container, 'Checkout Shipping Submitted', id, dr, 'ship', { country_code: req.shipping_address.country_code ?? null })
   return { session_id: id, quote: await buildQuote(container, id), ...(promotion_error ? { promotion_error } : {}) }
 }
 
@@ -323,7 +327,9 @@ export async function initPayment(container: any, id: string, req: InitPaymentRe
   dr.payment_provider = req.provider
   dr.seller_entity = sellerEntity(req.provider, routingOf(funnel, dr.market)) // funnel/market routing wins over env
   if ((req as any).test_vault) dr.test_vault = (req as any).test_vault
+  if (req.express === true) dr.express = true
   await updateCartWorkflow(container).run({ input: { id, metadata: { ...cart.metadata, dr } } })
+  await recordFunnelStep(container, 'Checkout Payment Info', id, dr, `pay:${req.provider}`, { payment_provider: req.provider })
   const sd = session?.data ?? {}
   return {
     provider: req.provider, quote,
@@ -344,6 +350,7 @@ export async function completeSession(container: any, id: string, idempotency_ke
     if (dr.order_id) return responseFor(container, dr.order_id, id) // idempotent replay
     if (!cart.email || !cart.shipping_address?.address_1) throw new DrError('session_incomplete', 'email and shipping address are required', 422)
     if (!dr.payment_provider) throw new DrError('payment_not_initialised', 'initialise payment first', 422)
+    await recordFunnelStep(container, 'Checkout Submitted', id, dr, `submit:${idempotency_key}`, { payment_provider: dr.payment_provider })
     let result: any
     try {
       result = (await completeCartWorkflow(container).run({ input: { id }, throwOnError: false })) as any
