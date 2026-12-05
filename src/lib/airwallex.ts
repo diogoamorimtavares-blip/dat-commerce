@@ -31,11 +31,12 @@ export async function awxCreateCustomer(email: string): Promise<string> {
 }
 /** PaymentIntent for card / Apple Pay / Google Pay. With customer_id the browser confirms with
  *  payment_consent {next_triggered_by:'merchant', merchant_trigger_reason:'scheduled'} to store a merchant-initiated consent. */
-export async function awxCreateIntent(p: { amount_minor: number; currency: string; request_id: string; merchant_order_id: string; customer_id?: string; return_url?: string; session_id?: string }) {
+export async function awxCreateIntent(p: { amount_minor: number; currency: string; request_id: string; merchant_order_id: string; customer_id?: string; return_url?: string; session_id?: string; metadata?: Record<string, string> }) {
+  const metadata = { ...(p.metadata ?? {}), ...(p.session_id ? { session_id: p.session_id } : {}) }
   return awx('/pa/payment_intents/create', {
     request_id: p.request_id, amount: major(p.amount_minor), currency: p.currency.toUpperCase(), merchant_order_id: p.merchant_order_id,
     ...(p.customer_id ? { customer_id: p.customer_id } : {}), ...(p.return_url ? { return_url: p.return_url } : {}),
-    ...(p.session_id ? { metadata: { session_id: p.session_id } } : {}), descriptor: 'Ritora',
+    ...(Object.keys(metadata).length ? { metadata } : {}), descriptor: 'Ritora',
   })
 }
 /** Server-side PaymentConsent (merchant-initiated, scheduled), e.g. to re-verify a stored method. Returns the consent; verify client-side via its client_secret. */
@@ -56,8 +57,10 @@ export function verifyAirwallexWebhook(rawBody: string, headers: Record<string, 
 export async function awxChargeConsent(i: ChargeInput): Promise<ChargeResult> {
   try {
     const [customer, consent] = i.payment_method_ref.replace(/^awx:/, '').split('|')
-    const intent = await awxCreateIntent({ amount_minor: i.amount_minor, currency: i.currency, request_id: `${i.idempotency_key}:intent`, merchant_order_id: i.idempotency_key, customer_id: customer })
+    const intent = await awxCreateIntent({ amount_minor: i.amount_minor, currency: i.currency, request_id: `${i.idempotency_key}:intent`, merchant_order_id: i.idempotency_key, customer_id: customer, metadata: i.metadata })
     const c = await awx(`/pa/payment_intents/${intent.id}/confirm`, { request_id: `${i.idempotency_key}:confirm`, customer_id: customer, payment_consent_reference: { id: consent }, payment_method_options: { card: { auto_capture: true } } })
-    return c.status === 'SUCCEEDED' ? { ok: true, reference: c.id } : { ok: false, error_code: `airwallex_${String(c.status ?? 'error').toLowerCase()}`, requires_action: c.status === 'REQUIRES_CUSTOMER_ACTION' }
+    return c.status === 'SUCCEEDED'
+      ? { ok: true, reference: c.id, charge_id: c.latest_payment_attempt?.id ?? null, fee_minor: null } // Airwallex fees arrive with settlement (financial transactions): reconciled later
+      : { ok: false, error_code: `airwallex_${String(c.status ?? 'error').toLowerCase()}`, requires_action: c.status === 'REQUIRES_CUSTOMER_ACTION', intent_id: intent.id }
   } catch (e: any) { return { ok: false, error_code: e?.code ?? e.message } }
 }

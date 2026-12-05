@@ -15,6 +15,10 @@ export function buildKlaviyoEvent(e: LifecycleEvent) {
         properties: {
           market: e.market, locale: e.locale, order_id: e.order_id, subscription_id: e.subscription_id, offer: e.offer, items: e.items, renewal_index: e.renewal_index,
           cancel_reason: e.cancel_reason, failure: e.failure, next_charge_at: e.next_charge_at, marketing_consent: e.customer.marketing_consent,
+          // payments: 'Payment Action Required' carries action_url (the email's 3DS link); 'Refund Issued' / 'Dispute Opened' carry amounts.
+          ...(e.action_url ? { action_url: e.action_url } : {}), ...(e.payment_provider ? { payment_provider: e.payment_provider } : {}),
+          ...(e.refund ? { refund_amount: e.refund.amount_minor / 100, refund_full: e.refund.full } : {}),
+          ...(e.dispute ? { dispute_amount: e.dispute.amount_minor / 100, dispute_reason: e.dispute.reason } : {}),
           currency: 'EUR', value: (e.value_minor ?? 0) / 100,
         },
         value: (e.value_minor ?? 0) / 100, value_currency: 'EUR',

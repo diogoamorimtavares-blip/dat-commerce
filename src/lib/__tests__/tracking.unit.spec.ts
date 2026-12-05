@@ -45,6 +45,10 @@ describe('klaviyo', () => {
   it('"Ritora <Event>" metric, idempotent unique_id; no-op without key; skips test records', async () => {
     const k: any = buildKlaviyoEvent({ ...base, name: 'Order Placed' })
     expect(k.data.attributes.metric.data.attributes.name).toBe('Ritora Order Placed'); expect(k.data.attributes.unique_id).toBe('e1'); expect(k.data.attributes.value).toBe(69.99)
+    const pa: any = buildKlaviyoEvent({ ...base, name: 'Payment Action Required', action_url: 'https://ritora.shop/es/account/?payment_action=sub_1', payment_provider: 'stripe' } as any)
+    expect(pa.data.attributes.properties).toMatchObject({ action_url: 'https://ritora.shop/es/account/?payment_action=sub_1', payment_provider: 'stripe' })
+    const rf: any = buildKlaviyoEvent({ ...base, name: 'Refund Issued', refund: { refund_id: 're_1', amount_minor: 1500, full: false, source: 'admin' } } as any)
+    expect(rf.data.attributes.properties).toMatchObject({ refund_amount: 15, refund_full: false })
     const calls: any[] = []; const real = global.fetch; global.fetch = (async (...a: any[]) => { calls.push(a); return new Response('{}', { status: 202 }) }) as any
     const run = (ev: any = {}) => (klaviyo as any)({ event: { data: { ...base, ...ev } } })
     delete process.env.KLAVIYO_PRIVATE_KEY; await run(); expect(calls).toHaveLength(0)

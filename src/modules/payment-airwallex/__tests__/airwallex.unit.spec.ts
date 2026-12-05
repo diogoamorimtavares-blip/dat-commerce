@@ -85,14 +85,14 @@ describe('airwallex merchant-initiated renewal', () => {
   it('creates an intent and confirms it with the stored consent', async () => {
     routes.push([/payment_intents\/create/, () => ({ json: { id: 'int_r' } })])
     routes.push([/payment_intents\/int_r\/confirm/, () => ({ json: { id: 'int_r', status: 'SUCCEEDED' } })])
-    expect(await awxChargeConsent(input)).toEqual({ ok: true, reference: 'int_r' })
+    expect(await awxChargeConsent(input)).toMatchObject({ ok: true, reference: 'int_r' })
     expect(call(/payment_intents\/create/).body).toMatchObject({ amount: 37.99, customer_id: 'cus_1', request_id: 'renew:sub1:1:intent' })
     expect(call(/confirm/).body).toMatchObject({ customer_id: 'cus_1', payment_consent_reference: { id: 'cst_1' }, request_id: 'renew:sub1:1:confirm' })
   })
   it('maps a failure / customer-action requirement without throwing', async () => {
     routes.push([/payment_intents\/create/, () => ({ json: { id: 'int_r' } })])
     routes.push([/confirm/, () => ({ json: { id: 'int_r', status: 'REQUIRES_CUSTOMER_ACTION' } })])
-    expect(await awxChargeConsent(input)).toEqual({ ok: false, error_code: 'airwallex_requires_customer_action', requires_action: true })
+    expect(await awxChargeConsent(input)).toEqual({ ok: false, error_code: 'airwallex_requires_customer_action', requires_action: true, intent_id: 'int_r' })
     routes.pop(); routes.push([/confirm/, () => ({ status: 400, json: { code: 'issuer_declined', message: 'no' } })])
     expect(await awxChargeConsent(input)).toMatchObject({ ok: false, error_code: 'issuer_declined' })
   })

@@ -72,7 +72,7 @@ describe('paypal off-session charge (renewals)', () => {
   it('charges the vaulted token as a merchant-initiated subsequent payment', async () => {
     routes.push([/\/orders$/, () => ({ json: { status: 'COMPLETED', purchase_units: [{ payments: { captures: [{ id: 'CAP9' }] } }] } })])
     const r = await paypalChargeVault(input)
-    expect(r).toEqual({ ok: true, reference: 'CAP9' })
+    expect(r).toMatchObject({ ok: true, reference: 'CAP9', charge_id: 'CAP9' })
     const b = calls.find(c => c.url.endsWith('/orders'))!.body
     expect(b.payment_source.paypal.vault_id).toBe('V1'); expect(b.payment_source.paypal.stored_credential.payment_initiator).toBe('MERCHANT')
     expect(b.purchase_units[0].amount.value).toBe('37.99')
