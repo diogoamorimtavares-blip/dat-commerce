@@ -151,7 +151,7 @@ target (Supply sales channel). The registry lives in `src/lib/brand.ts`:
 | Klaviyo account | registry `klaviyo.private_key_env`, `public_key`, `list_id` ✓ | `subscribers/klaviyo.ts` reads the global `KLAVIYO_PRIVATE_KEY`: read it via `getBrand(e.brand)` |
 | Pixel / CAPI / GA4 | registry `tracking.*` ✓ | `meta-capi.ts` reads the global `META_PIXEL_ID` / `META_CAPI_TOKEN` and hardcodes `https://ritora.shop` and `EUR`; GA4 MP not built |
 | Fulfilment target | registry ✓ (`supply\|none`) | none |
-| Product images | `PACK_IMAGES` in `seed-ritora.ts` point at `cdn.shopify.com` | Rehost (§5, item 8); the base URL comes from the registry / env |
+| Product images | ✓ `src/lib/product-images.ts`: brand host `https://ritora.shop/ritora/products/` or `DR_PRODUCT_IMAGE_BASE` (R2); `seed:images` replaces legacy CDN URLs | datsites must publish `public/ritora/products/{relax,metabolism}_{1,5}.png` (`scripts/rehost-product-images.ts <dir>` fetches them) |
 
 Onboarding a new brand once the "still code" column is done:
 1. Add a registry entry.
@@ -176,7 +176,7 @@ These are all in datsites unless noted. The datsites side belongs to the trackin
 | 5 | Cart events and Storefront attribution (`tracking/boot.ts`, `attribution.ts` `cartAttributesUpdate`, `cart-events`; `PUBLIC_RITORA_META_STOREFRONT_IC`) | Meta / GA4 AddToCart / InitiateCheckout | Native events from the Medusa checkout state machine; attribution on the session (`contracts/attribution.ts`) | M | yes for paid acquisition (CAPI Purchase comes from Medusa) |
 | 6 | Shopify Facebook & Instagram channel Purchase | Meta Purchase today | Medusa CAPI (`meta-capi.ts`) + browser pixel with a shared `event_id` | S | yes for paid acquisition |
 | 7 | Appstle subscriptions + portal (`lib/account-v2/providers/appstle.ts`, `shopify-admin.ts`, `shopify-customer-auth.ts` when served on ritora.shop) | existing subscribers | `dr_subscription` + member portal (`/store/dr/subscriptions/*`) | done (Medusa) / S datsites | no (legacy base ≈ 0) |
-| 8 | Product images on `cdn.shopify.com/s/files/1/0836/5948/9496/files/*`: dat-commerce `seed-ritora.ts PACK_IMAGES` + `seed:images`; datsites `media/{pack,ingredient,advertorial,review-avatar}-images.ts`, `asset-slots.ts`, `preview/photos.ts`, `RitoraComparisonRows`, `DrOfferPage` | PDP, ads landers, Medusa product thumbnails | Rehost under `https://ritora.shop/ritora/products/` (datsites `public/ritora/products/`) or the R2 bucket. dat-commerce seed reads `DR_PRODUCT_IMAGE_BASE` and swaps existing CDN URLs | S | **yes** (they die when the store is deactivated) |
+| 8 | Product images on `cdn.shopify.com/s/files/1/0836/5948/9496/files/*`: dat-commerce seed (fixed on this branch: brand-hosted base); datsites `media/{pack,ingredient,advertorial,review-avatar}-images.ts`, `asset-slots.ts`, `preview/photos.ts`, `RitoraComparisonRows`, `DrOfferPage` | PDP, ads landers, Medusa product thumbnails | Rehost under `https://ritora.shop/ritora/products/` (datsites `public/ritora/products/`) or the R2 bucket. dat-commerce seed reads `DR_PRODUCT_IMAGE_BASE` and swaps existing CDN URLs | S | **yes** (they die when the store is deactivated) |
 | 9 | Shopify Payments / Appstle billing | legacy charges | Stripe / PayPal / Airwallex in Medusa | done | no |
 | 10 | Supply Shopify mirror (`apps/supply/lib/channel/shopify.ts`, webhook, `cron/shopify-sync`) | TuttiBear only (Ritora has 0 rows) | Supply `dat_commerce` ingest (§2) | M (Supply PR) | yes for shipping real orders (until then: `held`) |
 | 11 | dat-commerce Shopify `orderCreate` bridge | none | **deleted** (this branch) | done | no |
@@ -328,4 +328,5 @@ Required: no outstanding gift-card balance, or each one refunded or honoured in 
 - `src/subscribers/fulfilment.ts` and `src/jobs/retry-fulfilment-outbox.ts` (every minute).
 - `src/api/hooks/supply/shipments`: Supply tracking callback (raw-body HMAC, idempotent, emits `Order Fulfilled` once).
 - `src/lib/brand.ts`: the brand registry (§4).
+- `src/lib/product-images.ts` + `scripts/rehost-product-images.ts`: pack images off the Shopify CDN.
 - Tests: `src/lib/__tests__/{brand,fulfilment}.unit.spec.ts`; the integration suite asserts the outbox instead of the bridge.

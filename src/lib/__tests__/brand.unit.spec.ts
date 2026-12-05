@@ -67,3 +67,17 @@ describe('brand registry', () => {
     process.env.DR_PAYMENT_ENTITY_STRIPE = 'PT'; expect(brandSellerEntity('stripe')).toBe('pt')
   })
 })
+
+import { needsImages, packImages, productImageBase } from '../product-images'
+describe('product images (no Shopify CDN)', () => {
+  it('defaults to the brand host and honours DR_PRODUCT_IMAGE_BASE', () => {
+    expect(productImageBase({})).toBe('https://ritora.shop/ritora/products')
+    expect(packImages({ DR_PRODUCT_IMAGE_BASE: 'https://img.example.r2.dev/ritora/' } as any)['ritora-relax']).toEqual(['https://img.example.r2.dev/ritora/relax_1.png', 'https://img.example.r2.dev/ritora/relax_5.png'])
+    expect(JSON.stringify(packImages({}))).not.toMatch(/shopify/)
+  })
+  it('replaces only empty or legacy-CDN image sets', () => {
+    expect(needsImages([])).toBe(true)
+    expect(needsImages([{ url: 'https://cdn.shopify.com/s/files/1/x/relax_1.png' }])).toBe(true)
+    expect(needsImages([{ url: 'https://cdn.shopify.com/s/a.png' }, { url: 'https://ritora.shop/x.png' }])).toBe(false)
+  })
+})

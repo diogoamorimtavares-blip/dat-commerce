@@ -10,6 +10,7 @@ import {
 import { validateOffer, type OfferVersion } from '../../contracts/offer'
 import { validateFunnel, type FunnelVersion } from '../../contracts/funnel'
 import { BRANDS, vatRate } from './brand'
+import { needsImages, packImages } from './product-images'
 
 const brand = BRANDS.ritora
 const log = (m: string) => console.log(`[seed:ritora] ${m}`)
@@ -24,12 +25,8 @@ export function loadOffers(): OfferVersion[] {
   return offers
 }
 
-/** Pack shots already used by the live storefront (datsites src/sites/dr-lab/media/asset-slots.ts RITORA_ASSETS: pack-hero = 1 pouch, multipack = 5 pouches). */
-const CDN = 'https://cdn.shopify.com/s/files/1/0836/5948/9496/files'
-export const PACK_IMAGES: Record<string, string[]> = {
-  'ritora-relax': [`${CDN}/relax_1.png`, `${CDN}/relax_5.png`],
-  'ritora-metabolism': [`${CDN}/metabolism_1.png`, `${CDN}/metabolism_5.png`],
-}
+/** Pack shots (pack-hero = 1 pouch, multipack = 5 pouches), brand-hosted — never a Shopify CDN (src/lib/product-images.ts). */
+export const PACK_IMAGES: Record<string, string[]> = packImages()
 
 /** EUR prices (incl. shipping options) are VAT-INCLUSIVE, like the product lines. Without this the 3.90 shipping gets VAT added on top
  *  (found by the fulfilment proof: order total 44.28 vs quoted 43.89). Idempotent; also self-heals via createSession. */
@@ -43,12 +40,14 @@ export async function ensureTaxInclusivePrices(container: any) {
   taxInclusiveDone = true
 }
 
-/** Idempotent: sets thumbnail + images on products that have none (never overwrites admin-uploaded images). Safe on already-seeded DBs. */
+/** Idempotent: sets thumbnail + images on products that have none, and replaces legacy Shopify-CDN images (never overwrites
+ *  admin-uploaded images). Safe on already-seeded DBs: `npm run seed:images`. Base URL: DR_PRODUCT_IMAGE_BASE. */
 export async function attachPackImages(container: any) {
   const prod = container.resolve(Modules.PRODUCT)
+  const images = packImages()
   for (const p of await prod.listProducts({}, { relations: ['images'] })) {
-    const urls = PACK_IMAGES[p.handle]
-    if (!urls || p.images?.length) continue
+    const urls = images[p.handle]
+    if (!urls || !needsImages(p.images)) continue
     await prod.updateProducts(p.id, { thumbnail: urls[0], images: urls.map(url => ({ url })) })
     log(`images attached: ${p.handle}`)
   }
