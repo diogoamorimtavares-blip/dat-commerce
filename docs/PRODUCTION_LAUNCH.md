@@ -52,6 +52,45 @@ Revert the PR on `main` (Workers Builds redeploys the previous code) or immediat
 ## F. Shopify deactivation (final phase, Ritora store only; TuttiBear untouched; OWNER)
 Only after Medusa has taken orders reliably. Detailed checklist: `docs/PLATFORM_SHOPIFY_INDEPENDENCE.md` (platform stream). Outline: verify no active subscriptions (Appstle) or open obligations; export and archive the data; disconnect the Meta and Google sales channels and repoint them to ritora.shop; remove `PUBLIC_SHOPIFY_*` vars, the Storefront token and `checkout.ritora.shop`; close the store. Point of no return for the E fallback.
 
+## G. Discount codes (Medusa Promotions)
+Codes are native Medusa promotions. The checkout sends the code as `promo_code` (contracts/store-api.ts); Medusa's
+`updateCartPromotionsWorkflow` applies it to the session cart, the payment collection is the discounted cart total, the
+order carries the adjustments, `dr.promo_code` / `dr.discount_minor` (reporting `orders.promo_code` / `discount`), and
+Klaviyo / Meta CAPI values are the amount actually charged. Codes are shared and language-neutral (same code in ES / FR),
+matched case-insensitively after trimming ("10off", " Welcome " = 10OFF / WELCOME).
+
+**Seed the standard codes** (idempotent: creates missing codes, never edits an existing one; values at the top of
+`scripts/seed-promotions.ts`): `10OFF` 10 % off the order, `EXTRA20` 20 %, `WELCOME` 10 % once per customer email (the
+WELCOME value is an assumption the owner confirms). All first-order only, Ritora sales channel, EUR.
+```
+cd /opt/dat-commerce/app && docker compose -p dc-staging exec server npx medusa exec ./scripts/seed-promotions.js
+# local / dev: npm run seed:promotions
+```
+
+**Create a code in the admin** (`https://medusa-staging.datops.dev/app` → Promotions → Create):
+1. Type: *Amount off order* (or *Amount off products* / *shipping*). Method: *Promotion code*, code e.g. `SUMMER15` (shared,
+   no spaces). *Automatic* instead = applies to every eligible cart with no code; it shows in the quote as a discount line.
+2. Value: percentage, or a fixed amount in **EUR, tax-inclusive** ("Tax inclusive" on, prices are VAT-inclusive).
+3. Conditions: add *Sales channel = Ritora* (and optionally currency EUR / a minimum). Without conditions the code applies
+   to any cart.
+4. Limits: *Usage limit* = total uses across all customers. Once per customer: attach a campaign with a budget of type
+   *use by attribute*, attribute `customer_email`, limit 1 (the checkout then asks for the email before applying it).
+   Campaign start / end dates make a code expire.
+5. Save as **Active** (Draft and Inactive codes are rejected).
+
+**Renewals (subscriptions).** Default: a code discounts the FIRST order only; renewals charge the normal renewal price
+(also what the checkout discloses as the next payment). To also discount renewals add promotion **metadata**
+(Promotions → the promotion → Metadata): `ritora_apply_to_renewals` = `true`, optionally `renewal_cycles` = `N` (only
+the first N renewals; absent = every renewal), optionally `ritora_label` = customer-facing label. The terms are
+snapshotted on the subscription at checkout (`dr_subscription.renewal_promotions`), so editing or deleting the promotion
+later never changes an existing subscriber's renewals; the checkout discloses the discounted next payment.
+
+**Errors** (HTTP 422 `{ code }` on PATCH; `promotion_error` on create; the storefront translates them):
+`promo_code_invalid` (unknown, draft, automatic), `promo_code_expired` (outside campaign dates / inactive),
+`promo_code_exhausted` (usage limit / budget used), `promo_code_already_used` (per-customer limit),
+`promo_code_requires_email` (per-customer code before the email is known), `promo_code_not_applicable` (rules do not
+match the order).
+
 ## Owner decisions
 1. **Seller entity**: payments run through the UK and HK companies; code keeps `uk|hk` per provider (`DR_PAYMENT_ENTITY_STRIPE`, `_PAYPAL`, `_AIRWALLEX`). Stripe is set to `uk` above as a placeholder: confirm which company owns the live Stripe account. This conflicts with the datgummyos doctrine (Sublime e Otimista, Portugal, is the default contracting seller; UK and HK never the default seller). Not a blocker today; the owner should decide and, if PT is intended, the ADR and `seller_entity` mapping must change.
 2. Rename to commerce.datops.dev later (ingress + DNS + Access + `MEDUSA_BACKEND_URL` in wrangler.toml).
