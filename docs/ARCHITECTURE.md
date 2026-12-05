@@ -2,8 +2,8 @@
 
 Owner decision 2026-12-05: Medusa v2 on a dedicated VPS becomes the shared
 commerce backend for group consumer / DR brands. Ritora is the first brand.
-TuttiBear keeps running on Shopify, untouched, until the new system is proven.
-Legacy Shopify/Appstle subscribers are not migrated.
+Owner decision (later 2026-12-05): Shopify is removed from Ritora entirely and no DAT Commerce brand uses it.
+TuttiBear keeps its own Shopify store, untouched and out of scope. See `docs/PLATFORM_SHOPIFY_INDEPENDENCE.md`.
 
 ## Systems
 
@@ -12,8 +12,8 @@ Legacy Shopify/Appstle subscribers are not migrated.
 | Storefront, PDPs, funnels, checkout UI | `datsites` (Astro, Cloudflare Worker `datsites-dr`, ritora.shop) | Presentation, copy, tracking capture, BFF `/api/dr/*` → Medusa |
 | Commerce engine | `dat-commerce` (Medusa v2, VPS: PostgreSQL, Redis, server + worker) | Carts, orders, customers, versioned offers + prices, promotions, subscriptions (custom module `dr_subscription`), payment sessions, lifecycle events, attribution storage |
 | Payments | Stripe (cards, Apple Pay, Google Pay, Link) + PayPal, via Medusa payment providers; orchestration (Primer) evaluated, not built | Vaults/tokens (never us), charges, refunds |
-| Fulfilment bridge | Shopify (Ritora store) via Admin `orderCreate`, paid orders only | Temporary OMS → existing DAT Supply webhook+poll mirror → Portugal warehouse |
-| Product / stock / cost truth | `datgummyos` PIM, Supply, Finance | Product master, stock ledger, COGS. Phase 2: Medusa → Supply `channel_orders` directly |
+| Fulfilment | Medusa `dr_fulfilment_outbox` → DAT Supply ingest (`FULFILMENT_TARGET=supply\|none`), paid orders only | Supply `channel_orders` (channel `dat_commerce`) → stock, reservations, Portugal warehouse, carrier; tracking back to Medusa |
+| Product / stock / cost truth | `datgummyos` PIM, Supply, Finance | Product master, stock ledger, COGS. Medusa → Supply `channel_orders` directly |
 | Retention / analytics | Klaviyo (server-side events from Medusa), Meta CAPI (server-side), SQL cohort views on Medusa Postgres + ad-spend table | Flows, attribution, cohort economics. Reportslayer = consumer, not source of truth |
 | Creative / acquisition | `creativefactory` | Research, offers economics, ads, campaign structure |
 
@@ -24,7 +24,7 @@ Legacy Shopify/Appstle subscribers are not migrated.
 - `subscription.ts` — subscription entity, portal commands, dunning constants.
 - `events.ts` — lifecycle events (Klaviyo, CAPI, warehouse); `event_id` shared with the pixel for dedup.
 - `attribution.ts` — attribution record + four-arm experiment context, carried to every renewal.
-- `fulfilment.ts` — paid order → Shopify bridge payload (`external_id = medusa:<order_id>`).
+- `fulfilment.ts` — paid order → DAT Supply ingest payload (`external_id = medusa:<order_id>`) + Supply → Medusa shipment notice.
 
 `datsites` vendors a copy at `src/direct-response/medusa/contracts/` (checkout stream keeps it in sync; CI diff check).
 
@@ -32,7 +32,7 @@ Legacy Shopify/Appstle subscribers are not migrated.
 
 - datsites checkout UI + state machine + `/api/dr/checkout/{quote,submit,confirm}` JSON contracts → kept; internals call Medusa (new `medusa_checkout` adapter).
 - datsites Stripe/PayPal providers, cadence guard, subscription service, portal commands, post-purchase engine (840 passing tests) → logic ported into Medusa modules or reused as the BFF; no second payment system of record.
-- datsites `shopify/order-adapter.ts` (`orderCreate`, idempotent) → ported as the Medusa fulfilment bridge.
+- (Removed 2026-12-05: the Shopify `orderCreate` bridge. Fulfilment goes to Supply directly.)
 - datgummyos Supply channel mirror, stock ledger, warehouse → unchanged; Medusa orders arrive through it.
 - Not built: Payload/any CMS, PIM/OS replacement, full Shopify migration, own vault/processor, new analytics platform.
 
@@ -51,6 +51,6 @@ A stream that needs a change outside its paths asks the coordinator.
 
 ## Milestones
 
-1. **M1 staging (24–48 h):** Medusa + worker on the VPS (`commerce-staging`), Ritora channel/regions/products/offers seeded, Stripe + PayPal sandbox, DR store API live; datsites preview routes (`/checkout/medusa/...`, new PDPs) on dr-lab preview against staging; test orders through both checkouts incl. subscription + renewal job + Shopify bridge (dry-run).
-2. **M2 payment & order validation:** owner activates live Stripe/PayPal (entity decision F-1); real-card test orders + refunds; Shopify bridge live to the Ritora store; Supply sees the orders; Meta Purchase via CAPI verified.
+1. **M1 staging (24–48 h):** Medusa + worker on the VPS (`commerce-staging`), Ritora channel/regions/products/offers seeded, Stripe + PayPal sandbox, DR store API live; datsites preview routes (`/checkout/medusa/...`, new PDPs) on dr-lab preview against staging; test orders through both checkouts incl. subscription + renewal job + fulfilment outbox (target none → held).
+2. **M2 payment & order validation:** owner activates live Stripe/PayPal (entity decision F-1); real-card test orders + refunds; Supply ingest live (`FULFILMENT_TARGET_RITORA=supply`); Supply sees the orders; Meta Purchase via CAPI verified.
 3. **M3 controlled acquisition:** owner-approved budget; four-arm test; cohort dashboard.

@@ -73,8 +73,9 @@ medusaIntegrationTestRunner({
       expect(sb.consent.accepted).toBe(true); expect(sb.experiment.arm).toBe('A_storefront_pdp__standard_checkout')
       const log = await until(() => (getContainer().resolve('dr_event') as any).listDrEventLogs({ order_id: r.complete.order_id }), l => l.length >= 2)
       expect(log.map((e: any) => e.name)).toEqual(expect.arrayContaining(['Order Placed', 'Subscription Started']))
-      const br = await until(async () => (await getContainer().resolve('order').listOrders({ id: r.complete.order_id }))[0].metadata.bridge, b => !!b)
-      expect(br.status).toBe('dry_run'); expect(br.shop).toBe('bjfgfa-xk.myshopify.com'); expect(br.payload.order.financialStatus).toBe('PAID')
+      const ob = await until(async () => (await (getContainer().resolve('dr_fulfilment') as any).listDrFulfilmentOutboxes({ order_id: r.complete.order_id }))[0], b => !!b)
+      expect(ob).toMatchObject({ status: 'held', target: 'none', external_id: `medusa:${r.complete.order_id}`, brand: 'ritora' })
+      expect(ob.payload).toMatchObject({ schema: 'dat.fulfilment_order.v1', store_domain: 'dat-commerce:ritora', is_renewal: false, tags: expect.arrayContaining(['subscription']) })
     })
 
     it('quote changes with tier, purchase type and bump', async () => {
@@ -162,15 +163,15 @@ medusaIntegrationTestRunner({
       expect((await cmd({ type: 'change_cadence', cadence_days: 30 }, 'c30')).data.subscription.cadence_days).toBe(30)
     })
 
-    it('seller entity is stamped on order metadata, subscription and the bridge payload', async () => {
+    it('seller entity is stamped on order metadata, subscription and the fulfilment payload', async () => {
       process.env.DR_PAYMENT_ENTITY_MANUAL_TEST = 'hk'
       try {
         const r = await buy({ purchase: 'subscription' })
         const o = (await getContainer().resolve('order').listOrders({ id: r.complete.order_id }))[0]
         expect(o.metadata.dr.seller_entity).toBe('hk')
         expect((await sub(r.complete.subscription_id)).seller_entity).toBe('hk')
-        const br = await until(async () => (await getContainer().resolve('order').listOrders({ id: r.complete.order_id }))[0].metadata.bridge, b => !!b)
-        expect(br.payload.order.metafields.find((m: any) => m.key === 'seller_entity').value).toBe('hk')
+        const ob = await until(async () => (await (getContainer().resolve('dr_fulfilment') as any).listDrFulfilmentOutboxes({ order_id: r.complete.order_id }))[0], b => !!b)
+        expect(ob.payload.payment.seller_entity).toBe('hk')
       } finally { delete process.env.DR_PAYMENT_ENTITY_MANUAL_TEST }
     })
 

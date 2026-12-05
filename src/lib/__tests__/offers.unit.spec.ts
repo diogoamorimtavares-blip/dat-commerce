@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { validateOffer, type OfferVersion } from '../../../contracts/offer'
 import { allocateLines, resolveTerms, pickOfferVersion, vatIncluded, DrError } from '../offers'
-import { bridgeShop, buildFulfilmentOrder, buildOrderCreateVariables } from '../shopify-bridge'
 import { buildCapiPayload } from '../../subscribers/meta-capi'
 import { saveOffersFor } from '../subscriptions'
 import { enabledProviders, sellerEntity, successUrl } from '../entities'
@@ -35,33 +34,7 @@ describe('offers', () => {
   it('save offers filtered by reason', () => { expect(saveOffersFor({}, 'too_expensive').map(o => o.kind)).toContain('discount_next') })
 })
 
-describe('bridge shop guard', () => {
-  afterEach(() => { delete process.env.SHOPIFY_BRIDGE_SHOP })
-  it('defaults to the Ritora store and refuses TuttiBear', () => {
-    expect(bridgeShop()).toBe('bjfgfa-xk.myshopify.com')
-    process.env.SHOPIFY_BRIDGE_SHOP = 'dv1bk5-h9.myshopify.com'
-    expect(() => bridgeShop()).toThrow(/TuttiBear/)
-  })
-})
-
-describe('bridge + capi payloads', () => {
-  const order = { id: 'order_1', display_id: 7, email: 'a@b.c', created_at: '2026-12-05T10:00:00Z', total: 49.99, shipping_total: 0,
-    metadata: { dr: { display_id: 'RIT-10007', payment_provider: 'stripe', payment_reference: 'pi_1', offer: { purchase: 'subscription' } } },
-    shipping_address: { first_name: 'A', last_name: 'B', address_1: 'C 1', city: 'Madrid', postal_code: '28001', country_code: 'es' },
-    items: [{ variant_sku: 'RIT-RELAX-POUCH-30', quantity: 2, unit_price: 16.66 }, { variant_sku: 'RIT-RELAX-POUCH-30', quantity: 1, unit_price: 16.67 }] }
-  it('builds a paid, idempotent-tagged orderCreate payload whose total equals the charge', () => {
-    const f = buildFulfilmentOrder(order); expect(f.external_id).toBe('medusa:order_1'); expect(f.total_minor).toBe(4999)
-    const v: any = buildOrderCreateVariables(f)
-    expect(v.order.financialStatus).toBe('PAID'); expect(v.options.sendReceipt).toBe(false)
-    expect(v.order.tags[0]).toMatch(/^medusa-[0-9a-f]{20}$/)
-    expect(v.order.transactions[0].amountSet.shopMoney.amount).toBe('49.99')
-    const lines = v.order.lineItems.reduce((n: number, l: any) => n + l.quantity * Number(l.priceSet.shopMoney.amount), 0)
-    expect(Math.round(lines * 100) + (v.order.shippingLines?.[0] ? Math.round(Number(v.order.shippingLines[0].priceSet.shopMoney.amount) * 100) : 0)).toBe(4999)
-  })
-  it('refuses an unshippable order', () => {
-    const f = buildFulfilmentOrder({ ...order, shipping_address: { ...order.shipping_address, address_1: '' } })
-    expect(() => buildOrderCreateVariables(f)).toThrow(/shippable/)
-  })
+describe('capi payloads', () => {
   it('capi payload hashes email and carries event_id', () => {
     const p: any = buildCapiPayload({ event_id: 'e1', name: 'Order Placed', occurred_at: '2026-12-05T10:00:00Z', brand: 'ritora', market: 'es', locale: 'es-ES', customer: { id: 'c', email: 'A@b.c', marketing_consent: true }, value_minor: 4999 } as any, { last_touch: { fbc: 'fb.1', landing_path: '/x' } })
     expect(p.event_id).toBe('e1'); expect(p.event_name).toBe('Purchase'); expect(p.user_data.em[0]).toMatch(/^[0-9a-f]{64}$/); expect(p.custom_data.value).toBe(49.99)

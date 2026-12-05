@@ -3,8 +3,8 @@
 // (Redis event bus shared with `medusa develop` and other streams) or to real payment accounts.
 process.env.NODE_ENV = 'test'
 process.env.DR_BFF_SECRET = 'test-bff'
-process.env.SHOPIFY_BRIDGE_MODE = 'dry_run'
-for (const k of ['REDIS_URL', 'STRIPE_API_KEY', 'STRIPE_WEBHOOK_SECRET', 'PAYPAL_CLIENT_ID', 'PAYPAL_CLIENT_SECRET', 'AIRWALLEX_CLIENT_ID', 'AIRWALLEX_API_KEY', 'SHOPIFY_ADMIN_TOKEN', 'DR_PAYMENT_PROVIDER_ORDER', 'DR_PAYMENT_ENTITY_STRIPE', 'DR_PAYMENT_ENTITY_PAYPAL', 'DR_PAYMENT_ENTITY_AIRWALLEX', 'DR_CHECKOUT_SUCCESS_URL']) process.env[k] = ''
+process.env.FULFILMENT_TARGET = 'none' // paid orders are held in dr_fulfilment_outbox, never sent
+for (const k of ['REDIS_URL', 'STRIPE_API_KEY', 'STRIPE_WEBHOOK_SECRET', 'PAYPAL_CLIENT_ID', 'PAYPAL_CLIENT_SECRET', 'AIRWALLEX_CLIENT_ID', 'AIRWALLEX_API_KEY', 'FULFILMENT_TARGET_RITORA', 'SUPPLY_INGEST_URL', 'SUPPLY_INGEST_SECRET', 'DR_BRAND_REGISTRY_JSON', 'DR_BRAND_REGISTRY_FILE', 'DR_PAYMENT_PROVIDER_ORDER', 'DR_PAYMENT_ENTITY_STRIPE', 'DR_PAYMENT_ENTITY_PAYPAL', 'DR_PAYMENT_ENTITY_AIRWALLEX', 'DR_CHECKOUT_SUCCESS_URL']) process.env[k] = ''
 process.env.DB_HOST = process.env.DB_HOST || 'localhost'
 process.env.DB_USERNAME = process.env.DB_USERNAME || 'medusa_dev'
 process.env.DB_PASSWORD = process.env.DB_PASSWORD || 'medusa_dev'
