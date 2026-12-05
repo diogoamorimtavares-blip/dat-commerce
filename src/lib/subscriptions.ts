@@ -7,7 +7,9 @@ import type { Address } from '../../contracts/store-api'
 import { DEFAULT_BRAND, brandDisplayId } from './brand'
 import { chargeOffSession } from './charger'
 import { paypalApi } from './paypal'
+import { awxCreateIntent } from './airwallex'
 import { emitLifecycle } from './events'
+import { sellerEntity } from './entities'
 import { DrError, addDays, allocateLines, vatIncluded } from './offers'
 import { vatRate } from './brand'
 
@@ -20,6 +22,7 @@ const SAVE_DISCOUNT_PERCENT = () => Number(process.env.SAVE_DISCOUNT_PERCENT ?? 
 export function vaultRef(provider: string, session: any, dr: any, cartId: string): { ref: string; customer?: string } {
   if (provider === 'stripe') return { ref: `${session?.customer ?? ''}|${session?.payment_method ?? ''}`, customer: session?.customer }
   if (provider === 'paypal') return { ref: `vault:${session?.vault_id ?? ''}` }
+  if (provider === 'airwallex') return { ref: `awx:${session?.customer_id ?? ''}|${session?.consent_id ?? ''}`, customer: session?.customer_id }
   return { ref: `manual_test:${dr.test_vault ?? 'ok'}:${cartId}` }
 }
 
@@ -37,7 +40,7 @@ export async function createSubscriptionFromOrder(container: any, p: { order: an
     payment_provider: p.dr.payment_provider, payment_method_ref: vault.ref, provider_customer_ref: vault.customer ?? null,
     shipping_address: pickAddress(a), origin_order_id: p.order.id,
     attribution_id: p.dr.attribution?.attribution_id ?? null, attribution: p.dr.attribution ?? null, experiment: p.dr.experiment ?? null,
-    marketing_consent: !!p.dr.marketing_consent, consent: p.dr.subscription_consent ?? null,
+    seller_entity: sellerEntity(p.dr.payment_provider), marketing_consent: !!p.dr.marketing_consent, consent: p.dr.subscription_consent ?? null,
   })
 }
 
@@ -72,6 +75,8 @@ export async function getOwned(container: any, id: string, who: { id?: string; e
 }
 
 // ---------- supply / validation ----------
+/** Hard floor on delivery frequency (one pouch = 30 days). Same code/message as the datsites mock adapter (cadence_below_supply). */
+export const MIN_CADENCE_DAYS = 30
 export const supplyDays = (items: { sku: string; qty: number }[]) => Math.min(...items.map(i => (SKU_SUPPLY_DAYS[i.sku] ?? NaN) * i.qty))
 
 async function allOffers(container: any): Promise<OfferVersion[]> {
@@ -125,7 +130,8 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
     case 'change_cadence': {
       active()
       const c = cmd.cadence_days
-      if (!Number.isInteger(c) || c < 7 || c > 365) throw new DrError('invalid_cadence', 'cadence must be 7..365 days')
+      if (!Number.isInteger(c) || c > 365) throw new DrError('invalid_cadence', `cadence must be ${MIN_CADENCE_DAYS}..365 days`)
+      if (c < MIN_CADENCE_DAYS) throw new DrError('cadence_below_supply', 'Delivery cannot be more frequent than monthly') // floor (30d) applies to every subscription, multi_user included
       const need = supplyDays(sub.items)
       if (!sub.multi_user && c < need) throw new DrError('cadence_shorter_than_supply', `shipment covers ${need} days; cadence must be at least ${need}`)
       return { subscription: await upd({ cadence_days: c, next_charge_at: addDays(now, c) }) }
@@ -177,6 +183,12 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
       else if (o.kind === 'delay_30') out = await upd({ next_charge_at: addDays(new Date(sub.next_charge_at ?? now), 30) })
       else if (o.kind === 'discount_next') out = await upd({ next_discount_percent: o.discount_percent })
       else if (o.kind === 'slower_cadence') out = await upd({ cadence_days: sub.cadence_days + 30, next_charge_at: addDays(new Date(sub.next_charge_at ?? now), 30) })
+      else if (o.save_offer_id === 'save-qty-1') {
+        // 1 pouch / month of the first product: resolved through the swap command so price/offer/tier come from a real published bundle.
+        const first = sub.items?.[0]
+        if (!first) throw new DrError('save_offer_invalid', 'subscription has no items', 409)
+        out = (await applyCommand(container, sub, { type: 'swap', items: [{ sku: first.sku, qty: 1 }] }, now)).subscription
+      }
       else throw new DrError('save_offer_unsupported', 'swap via the swap command', 400)
       await ev('Save Offer Accepted'); return { subscription: out }
     }
@@ -191,14 +203,15 @@ export function saveOffersFor(sub: any, reason?: CancelReason): SaveOffer[] {
     { save_offer_id: 'delay30', kind: 'delay_30' },
     { save_offer_id: 'slower', kind: 'slower_cadence' },
     { save_offer_id: 'discount_next', kind: 'discount_next', discount_percent: SAVE_DISCOUNT_PERCENT() },
+    { save_offer_id: 'save-qty-1', kind: 'swap_product' }, // drop to 1 pouch / month (ids aligned with datsites portal/sub-adapter.ts)
     { save_offer_id: 'swap', kind: 'swap_product' },
   ]
   const byReason: Record<string, string[]> = {
-    too_much_product: ['skip', 'delay30', 'slower'], too_expensive: ['discount_next', 'slower', 'pause30'],
+    too_much_product: ['save-qty-1', 'skip', 'delay30', 'slower'], too_expensive: ['discount_next', 'slower', 'pause30'],
     no_results: ['swap', 'pause30'], taste_or_format: ['swap', 'skip'], side_effect: ['pause30'], moving_or_travel: ['pause30', 'delay30'], other: ['skip', 'pause30'],
   }
   if (!reason) return all
-  return all.filter(o => (byReason[reason] ?? byReason.other).includes(o.save_offer_id))
+  return (byReason[reason] ?? byReason.other).map(id => all.find(o => o.save_offer_id === id)!).filter(Boolean) // reason order = presentation order
 }
 
 async function lifecycle(container: any, sub: any, name: any, extra: object = {}) {
@@ -289,7 +302,7 @@ export async function createRenewalOrder(container: any, sub: any, idx: number, 
   const meta = {
     brand: DEFAULT_BRAND, display_id: brandDisplayId(order.display_id), is_renewal: true, renewal_index: idx, subscription_id: sub.id, finalized: true,
     offer: { offer_id: sub.offer_id, version: sub.offer_version, tier_id: sub.tier_id, purchase: 'subscription' }, market: sub.market, locale: sub.locale,
-    attribution_id: sub.attribution_id, attribution: sub.attribution, experiment: sub.experiment, payment_provider: sub.payment_provider, payment_reference: reference,
+    attribution_id: sub.attribution_id, attribution: sub.attribution, experiment: sub.experiment, payment_provider: sub.payment_provider, seller_entity: sub.seller_entity ?? sellerEntity(sub.payment_provider), payment_reference: reference,
     total_minor: total, tax_included_minor: vatIncluded(total, vatRate(sub.market)), paid_at: now.toISOString(), ...metaExtra,
   }
   await container.resolve(Modules.ORDER).updateOrders(order.id, { metadata: { dr: meta } })
@@ -312,6 +325,10 @@ export async function paymentMethodSetup(container: any, sub: any) {
   if (sub.payment_provider === 'paypal') {
     const t = await paypalApi('/v3/vault/setup-tokens', { method: 'POST', body: { payment_source: { paypal: { usage_type: 'MERCHANT', usage_pattern: 'SUBSCRIPTION_POSTPAID', experience_context: { return_url: process.env.PAYPAL_RETURN_URL ?? 'https://ritora.shop/account', cancel_url: process.env.PAYPAL_RETURN_URL ?? 'https://ritora.shop/account' } } } } })
     return { provider: 'paypal', approval_url: t.links?.find((l: any) => l.rel === 'approve')?.href }
+  }
+  if (sub.payment_provider === 'airwallex') {
+    const it = await awxCreateIntent({ amount_minor: 100, currency: 'EUR', request_id: `setup:${sub.id}:${Date.now()}`, merchant_order_id: `setup:${sub.id}`, customer_id: String(sub.payment_method_ref).replace(/^awx:/, '').split('|')[0] })
+    return { provider: 'airwallex', client_secret: it.client_secret, intent_id: it.id }
   }
   throw new DrError('provider_unknown', 'unknown provider')
 }

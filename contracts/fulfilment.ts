@@ -21,6 +21,6 @@ export interface FulfilmentOrder {
   shipping_minor: number
   total_minor: number
   tax_included_minor: number
-  payment: { provider: string; reference: string }
+  payment: { provider: string; reference: string; seller_entity?: string }
   tags: string[]                   // e.g. ["medusa", "dr", "subscription", "renewal-2"]
 }

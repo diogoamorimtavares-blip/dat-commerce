@@ -2,7 +2,8 @@ import { loadEnv, defineConfig, Modules } from '@medusajs/framework/utils'
 
 loadEnv(process.env.NODE_ENV || 'development', process.cwd())
 
-const redisUrl = process.env.REDIS_URL
+// NODE_ENV=test is hermetic: never the shared dev Redis (loadEnv re-reads .env and would otherwise couple the suite's event bus to `medusa develop` and other streams).
+const redisUrl = process.env.NODE_ENV === 'test' ? undefined : process.env.REDIS_URL
 // pp_system_default (built-in manual provider) is always available as the test provider.
 const paymentProviders: any[] = []
 if (process.env.STRIPE_API_KEY) {
@@ -28,6 +29,10 @@ if (process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET) {
       env: process.env.PAYPAL_ENV || 'sandbox',
     },
   })
+}
+
+if (process.env.AIRWALLEX_CLIENT_ID && process.env.AIRWALLEX_API_KEY) {
+  paymentProviders.push({ resolve: './src/modules/payment-airwallex', id: 'airwallex', options: {} })
 }
 
 const redisModules = redisUrl

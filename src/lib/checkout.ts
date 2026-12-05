@@ -12,9 +12,10 @@ import type {
 import { DEFAULT_BRAND, brandDisplayId, vatRate } from './brand'
 import { DrError, addDays, allocateLines, pickOfferVersion, resolveTerms, vatIncluded, findTier } from './offers'
 import { emitLifecycle } from './events'
+import { sellerEntity, successUrl } from './entities'
 import { createSubscriptionFromOrder, vaultRef } from './subscriptions'
 
-const PROVIDER_IDS: Record<string, string> = { stripe: 'pp_stripe_stripe', paypal: 'pp_paypal_paypal', manual_test: 'pp_system_default' }
+const PROVIDER_IDS: Record<string, string> = { stripe: 'pp_stripe_stripe', paypal: 'pp_paypal_paypal', airwallex: 'pp_airwallex_airwallex', manual_test: 'pp_system_default' }
 
 export interface DrCartMeta {
   offer_id: string; offer_version: number; tier_id: string; purchase: 'subscription' | 'one_time'
@@ -213,6 +214,9 @@ export async function initPayment(container: any, id: string, req: InitPaymentRe
   const existing = pc.payment_sessions?.find((s: any) => s.provider_id === providerId && s.status === 'pending')
   const data: Record<string, unknown> = {}
   if (dr.purchase === 'subscription' && req.provider === 'stripe') data.setup_future_usage = 'off_session'
+  if (dr.purchase === 'subscription' && (req.provider === 'paypal' || req.provider === 'airwallex')) data.vault = true
+  if (req.provider === 'airwallex') { data.cart_id = id; data.email = cart.email }
+  if (req.provider === 'airwallex' || req.provider === 'paypal') data.return_url = successUrl(id)
   let session = existing
   if (!session) {
     await createPaymentSessionsWorkflow(container).run({
@@ -229,6 +233,8 @@ export async function initPayment(container: any, id: string, req: InitPaymentRe
     provider: req.provider, quote,
     client_secret: sd.client_secret as string | undefined,
     paypal_order_id: sd.paypal_order_id as string | undefined,
+    intent_id: sd.intent_id as string | undefined,
+    seller_entity: sellerEntity(req.provider) ?? undefined,
     publishable_key: process.env.STRIPE_PUBLISHABLE_KEY || undefined,
   }
 }
@@ -239,7 +245,7 @@ export async function completeSession(container: any, id: string, idempotency_ke
     const cart = await retrieveCart(container, id)
     const dr: DrCartMeta = cart.metadata?.dr
     if (!dr) throw new DrError('not_a_dr_session', 'cart is not a DR session', 404)
-    if (dr.order_id) return responseFor(container, dr.order_id) // idempotent replay
+    if (dr.order_id) return responseFor(container, dr.order_id, id) // idempotent replay
     if (!cart.email || !cart.shipping_address?.address_1) throw new DrError('session_incomplete', 'email and shipping address are required', 422)
     if (!dr.payment_provider) throw new DrError('payment_not_initialised', 'initialise payment first', 422)
     let result: any
@@ -250,14 +256,14 @@ export async function completeSession(container: any, id: string, idempotency_ke
     const order = result.result?.order ?? result.result
     if (!order?.id) return { status: 'requires_action' }
     await finalizeOrder(container, order.id, idempotency_key)
-    return responseFor(container, order.id)
+    return responseFor(container, order.id, id)
   })
 }
 
-async function responseFor(container: any, orderId: string): Promise<CompleteResponse> {
+async function responseFor(container: any, orderId: string, sessionToken: string): Promise<CompleteResponse> {
   const { data } = await q(container).graph({ entity: 'order', fields: ['id', 'display_id', 'metadata'], filters: { id: orderId } })
   const o = data[0]
-  return { status: 'completed', order_id: o.id, order_display_id: o.metadata?.dr?.display_id, subscription_id: o.metadata?.dr?.subscription_id }
+  return { status: 'completed', order_id: o.id, order_display_id: o.metadata?.dr?.display_id, subscription_id: o.metadata?.dr?.subscription_id, success_url: successUrl(sessionToken) }
 }
 
 /**
@@ -288,7 +294,7 @@ export async function finalizeOrder(container: any, orderId: string, idempotency
       brand: DEFAULT_BRAND, display_id, offer: { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase, snapshot: offer },
       market: dr.market, locale: dr.locale, attribution: dr.attribution, experiment: dr.experiment, attribution_id: dr.attribution?.attribution_id,
       purchase_event_id: dr.purchase_event_id, marketing_consent: !!dr.marketing_consent, subscription_consent: dr.subscription_consent ?? null,
-      payment_provider: dr.payment_provider, renewal_index: 0, is_renewal: false, total_minor: totalMinor, finalized: true,
+      payment_provider: dr.payment_provider, seller_entity: sellerEntity(dr.payment_provider!), renewal_index: 0, is_renewal: false, total_minor: totalMinor, finalized: true,
       payment_method_ref: vaultRef(dr.payment_provider!, cart.payment_collection?.payment_sessions?.[0]?.data ?? {}, dr, cartId).ref,
       next_payment_disclosed: terms.renewal ? { amount_minor: terms.renewal.price_minor + terms.renewal.shipping_minor, cadence_days: terms.renewal.cadence_days } : null,
     }

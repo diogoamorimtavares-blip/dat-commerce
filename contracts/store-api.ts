@@ -9,7 +9,7 @@ import type { MarketKey, OfferVersion } from './offer'
 import type { AttributionRecord, ExperimentContext } from './attribution'
 
 export type PurchaseType = 'subscription' | 'one_time'
-export type PaymentProviderId = 'stripe' | 'paypal' | 'manual_test'
+export type PaymentProviderId = 'stripe' | 'paypal' | 'airwallex' | 'manual_test'
 
 // GET /store/dr/offers/:offer_id?market=es  → resolved current version
 export type GetOfferResponse = { offer: OfferVersion }
@@ -84,6 +84,10 @@ export interface InitPaymentResponse {
   client_secret?: string
   /** PayPal: order id (vaulted when subscription) */
   paypal_order_id?: string
+  /** Airwallex: PaymentIntent id + client_secret (client confirms with payment_consent {next_triggered_by:'merchant', merchant_trigger_reason:'scheduled'} when subscription) */
+  intent_id?: string
+  /** merchant-of-record entity for this provider (uk|hk), for reconciliation */
+  seller_entity?: string
   publishable_key?: string
   quote: Quote                    // re-quoted server-side; UI must re-render if changed
 }
@@ -96,9 +100,15 @@ export interface CompleteResponse {
   order_display_id?: string       // brand-namespaced, e.g. RIT-10023
   subscription_id?: string
   next_action_url?: string
+  /** Where the storefront sends the buyer after success: DR_CHECKOUT_SUCCESS_URL + `?session_token=<session_id>` (same token the BFF already holds). */
+  success_url?: string
   error_code?: string
 }
 
 // POST /store/dr/post-purchase/:order_id/accept  { offer_id, tier_id, idempotency_key }
 // one-click: charges the saved method off-session, appends to the same fulfilment where possible.
 export interface PostPurchaseAcceptRequest { offer_id: string; tier_id: string; idempotency_key: string }
+
+// GET /store/dr/checkout/providers → { providers: ProviderInfo[] } ordered per DR_PAYMENT_PROVIDER_ORDER (default stripe,airwallex,paypal); only configured providers (+ manual_test outside production)
+export interface ProviderInfo { id: PaymentProviderId; seller_entity: string | null }
+export type ListProvidersResponse = { providers: ProviderInfo[] }
