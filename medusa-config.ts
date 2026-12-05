@@ -70,5 +70,6 @@ export default defineConfig({
     { resolve: './src/modules/dr_subscription', key: 'dr_subscription' },
     { resolve: './src/modules/dr_event', key: 'dr_event' },
     { resolve: './src/modules/dr_fulfilment', key: 'dr_fulfilment' },
+    { resolve: './src/modules/dr_reporting', key: 'dr_reporting' },
   ],
 })
