@@ -12,7 +12,7 @@ import type {
 import { DEFAULT_BRAND, brandDisplayId, vatRate } from './brand'
 import { DrError, addDays, allocateLines, pickOfferVersion, resolveTerms, vatIncluded, findTier } from './offers'
 import { emitLifecycle } from './events'
-import { sellerEntity } from './entities'
+import { sellerEntity, successUrl } from './entities'
 import { createSubscriptionFromOrder, vaultRef } from './subscriptions'
 
 const PROVIDER_IDS: Record<string, string> = { stripe: 'pp_stripe_stripe', paypal: 'pp_paypal_paypal', airwallex: 'pp_airwallex_airwallex', manual_test: 'pp_system_default' }
@@ -216,6 +216,7 @@ export async function initPayment(container: any, id: string, req: InitPaymentRe
   if (dr.purchase === 'subscription' && req.provider === 'stripe') data.setup_future_usage = 'off_session'
   if (dr.purchase === 'subscription' && (req.provider === 'paypal' || req.provider === 'airwallex')) data.vault = true
   if (req.provider === 'airwallex') { data.cart_id = id; data.email = cart.email }
+  if (req.provider === 'airwallex' || req.provider === 'paypal') data.return_url = successUrl(id)
   let session = existing
   if (!session) {
     await createPaymentSessionsWorkflow(container).run({
@@ -244,7 +245,7 @@ export async function completeSession(container: any, id: string, idempotency_ke
     const cart = await retrieveCart(container, id)
     const dr: DrCartMeta = cart.metadata?.dr
     if (!dr) throw new DrError('not_a_dr_session', 'cart is not a DR session', 404)
-    if (dr.order_id) return responseFor(container, dr.order_id) // idempotent replay
+    if (dr.order_id) return responseFor(container, dr.order_id, id) // idempotent replay
     if (!cart.email || !cart.shipping_address?.address_1) throw new DrError('session_incomplete', 'email and shipping address are required', 422)
     if (!dr.payment_provider) throw new DrError('payment_not_initialised', 'initialise payment first', 422)
     let result: any
@@ -255,14 +256,14 @@ export async function completeSession(container: any, id: string, idempotency_ke
     const order = result.result?.order ?? result.result
     if (!order?.id) return { status: 'requires_action' }
     await finalizeOrder(container, order.id, idempotency_key)
-    return responseFor(container, order.id)
+    return responseFor(container, order.id, id)
   })
 }
 
-async function responseFor(container: any, orderId: string): Promise<CompleteResponse> {
+async function responseFor(container: any, orderId: string, sessionToken: string): Promise<CompleteResponse> {
   const { data } = await q(container).graph({ entity: 'order', fields: ['id', 'display_id', 'metadata'], filters: { id: orderId } })
   const o = data[0]
-  return { status: 'completed', order_id: o.id, order_display_id: o.metadata?.dr?.display_id, subscription_id: o.metadata?.dr?.subscription_id }
+  return { status: 'completed', order_id: o.id, order_display_id: o.metadata?.dr?.display_id, subscription_id: o.metadata?.dr?.subscription_id, success_url: successUrl(sessionToken) }
 }
 
 /**

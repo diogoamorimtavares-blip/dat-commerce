@@ -4,6 +4,7 @@ import { allocateLines, resolveTerms, pickOfferVersion, vatIncluded, DrError } f
 import { bridgeShop, buildFulfilmentOrder, buildOrderCreateVariables } from '../shopify-bridge'
 import { buildCapiPayload } from '../../subscribers/meta-capi'
 import { saveOffersFor } from '../subscriptions'
+import { enabledProviders, sellerEntity, successUrl } from '../entities'
 
 const offers: OfferVersion[] = JSON.parse(readFileSync('contracts/provisional-offers.json', 'utf8')).offers
 
@@ -64,5 +65,30 @@ describe('bridge + capi payloads', () => {
   it('capi payload hashes email and carries event_id', () => {
     const p: any = buildCapiPayload({ event_id: 'e1', name: 'Order Placed', occurred_at: '2026-12-05T10:00:00Z', brand: 'ritora', market: 'es', locale: 'es-ES', customer: { id: 'c', email: 'A@b.c', marketing_consent: true }, value_minor: 4999 } as any, { last_touch: { fbc: 'fb.1', landing_path: '/x' } })
     expect(p.event_id).toBe('e1'); expect(p.event_name).toBe('Purchase'); expect(p.user_data.em[0]).toMatch(/^[0-9a-f]{64}$/); expect(p.custom_data.value).toBe(49.99)
+  })
+})
+
+describe('provider entities + order + success url', () => {
+  const keys = ['STRIPE_API_KEY', 'AIRWALLEX_CLIENT_ID', 'AIRWALLEX_API_KEY', 'PAYPAL_CLIENT_ID', 'PAYPAL_CLIENT_SECRET', 'DR_PAYMENT_PROVIDER_ORDER', 'DR_PAYMENT_ENTITY_STRIPE', 'DR_PAYMENT_ENTITY_AIRWALLEX', 'DR_PAYMENT_ENTITY_PAYPAL', 'DR_CHECKOUT_SUCCESS_URL']
+  const saved: Record<string, string | undefined> = {}
+  beforeEach(() => { keys.forEach(k => { saved[k] = process.env[k]; delete process.env[k] }) })
+  afterEach(() => { keys.forEach(k => { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k] }) })
+  it('boots with no keys: only manual_test', () => { expect(enabledProviders().map(p => p.id)).toEqual(['manual_test']) })
+  it('default order stripe,airwallex,paypal; only configured providers; custom order respected', () => {
+    Object.assign(process.env, { STRIPE_API_KEY: 'x', AIRWALLEX_CLIENT_ID: 'a', AIRWALLEX_API_KEY: 'b', PAYPAL_CLIENT_ID: 'c', PAYPAL_CLIENT_SECRET: 'd' })
+    expect(enabledProviders().map(p => p.id)).toEqual(['stripe', 'airwallex', 'paypal', 'manual_test'])
+    process.env.DR_PAYMENT_PROVIDER_ORDER = 'paypal, stripe'
+    expect(enabledProviders().map(p => p.id)).toEqual(['paypal', 'stripe', 'manual_test'])
+  })
+  it('seller entity only accepts uk|hk (case-insensitive)', () => {
+    process.env.DR_PAYMENT_ENTITY_STRIPE = 'UK'; process.env.DR_PAYMENT_ENTITY_PAYPAL = 'hk'; process.env.DR_PAYMENT_ENTITY_AIRWALLEX = 'pt'
+    expect([sellerEntity('stripe'), sellerEntity('paypal'), sellerEntity('airwallex'), sellerEntity('manual_test')]).toEqual(['uk', 'hk', null, null])
+  })
+  it('success url appends the session token', () => {
+    expect(successUrl('cart_1')).toBe('https://ritora.shop/checkout/success?session_token=cart_1')
+    process.env.DR_CHECKOUT_SUCCESS_URL = 'https://x.test/thanks?a=1'; expect(successUrl('c 1')).toBe('https://x.test/thanks?a=1&session_token=c%201')
+  })
+  it('save offers: save-qty-1 is swap_product and first for too_much_product', () => {
+    expect(saveOffersFor({}, 'too_much_product')[0]).toEqual({ save_offer_id: 'save-qty-1', kind: 'swap_product' })
   })
 })

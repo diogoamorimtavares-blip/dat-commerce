@@ -26,7 +26,7 @@ export async function acceptPostPurchase(container: any, orderId: string, req: P
   if (!r.ok) return { status: r.requires_action ? 'requires_action' : 'failed', error_code: r.error_code }
   const pseudo = { market: dr.market, locale: dr.locale, email: parent.email, customer_id: parent.customer_id, shipping_address: { ...a, country_code: a.country_code }, items: t.items, shipping_minor: t.shipping_minor,
     offer_id: offer.offer_id, offer_version: offer.version, tier_id: req.tier_id, attribution_id: dr.attribution_id, attribution: dr.attribution, experiment: dr.experiment, payment_provider: dr.payment_provider, id: '' }
-  const order = await createRenewalOrder(container, pseudo, 0, t.price_minor, r.reference!, new Date(), { is_renewal: false, renewal_index: 0, subscription_id: undefined, parent_order_id: orderId, post_purchase: true, payment_method_ref: dr.payment_method_ref })
+  const order = await createRenewalOrder(container, pseudo, 0, t.price_minor, r.reference!, new Date(), { is_renewal: false, renewal_index: 0, subscription_id: undefined, parent_order_id: orderId, post_purchase: true, one_off: true, payment_method_ref: dr.payment_method_ref })
   const mod = container.resolve('order')
   await mod.updateOrders(orderId, { metadata: { ...parent.metadata, dr: { ...dr, post_purchase: { ...(dr.post_purchase ?? {}), [req.idempotency_key]: order.id } } } })
   await emitLifecycle(container, { name: 'Post Purchase Accepted', market: dr.market, locale: dr.locale, customer: { id: parent.customer_id ?? '', email: parent.email, marketing_consent: !!dr.marketing_consent }, order_id: order.id, value_minor: total, currency: 'EUR', attribution_id: dr.attribution_id, event_id: `pp:${orderId}:${req.idempotency_key}` })

@@ -100,6 +100,8 @@ export interface CompleteResponse {
   order_display_id?: string       // brand-namespaced, e.g. RIT-10023
   subscription_id?: string
   next_action_url?: string
+  /** Where the storefront sends the buyer after success: DR_CHECKOUT_SUCCESS_URL + `?session_token=<session_id>` (same token the BFF already holds). */
+  success_url?: string
   error_code?: string
 }
 

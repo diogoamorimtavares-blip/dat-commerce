@@ -75,6 +75,8 @@ export async function getOwned(container: any, id: string, who: { id?: string; e
 }
 
 // ---------- supply / validation ----------
+/** Hard floor on delivery frequency (one pouch = 30 days). Same code/message as the datsites mock adapter (cadence_below_supply). */
+export const MIN_CADENCE_DAYS = 30
 export const supplyDays = (items: { sku: string; qty: number }[]) => Math.min(...items.map(i => (SKU_SUPPLY_DAYS[i.sku] ?? NaN) * i.qty))
 
 async function allOffers(container: any): Promise<OfferVersion[]> {
@@ -128,7 +130,8 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
     case 'change_cadence': {
       active()
       const c = cmd.cadence_days
-      if (!Number.isInteger(c) || c < 7 || c > 365) throw new DrError('invalid_cadence', 'cadence must be 7..365 days')
+      if (!Number.isInteger(c) || c > 365) throw new DrError('invalid_cadence', `cadence must be ${MIN_CADENCE_DAYS}..365 days`)
+      if (c < MIN_CADENCE_DAYS) throw new DrError('cadence_below_supply', 'Delivery cannot be more frequent than monthly') // floor (30d) applies to every subscription, multi_user included
       const need = supplyDays(sub.items)
       if (!sub.multi_user && c < need) throw new DrError('cadence_shorter_than_supply', `shipment covers ${need} days; cadence must be at least ${need}`)
       return { subscription: await upd({ cadence_days: c, next_charge_at: addDays(now, c) }) }
@@ -180,6 +183,12 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
       else if (o.kind === 'delay_30') out = await upd({ next_charge_at: addDays(new Date(sub.next_charge_at ?? now), 30) })
       else if (o.kind === 'discount_next') out = await upd({ next_discount_percent: o.discount_percent })
       else if (o.kind === 'slower_cadence') out = await upd({ cadence_days: sub.cadence_days + 30, next_charge_at: addDays(new Date(sub.next_charge_at ?? now), 30) })
+      else if (o.save_offer_id === 'save-qty-1') {
+        // 1 pouch / month of the first product: resolved through the swap command so price/offer/tier come from a real published bundle.
+        const first = sub.items?.[0]
+        if (!first) throw new DrError('save_offer_invalid', 'subscription has no items', 409)
+        out = (await applyCommand(container, sub, { type: 'swap', items: [{ sku: first.sku, qty: 1 }] }, now)).subscription
+      }
       else throw new DrError('save_offer_unsupported', 'swap via the swap command', 400)
       await ev('Save Offer Accepted'); return { subscription: out }
     }
@@ -194,14 +203,15 @@ export function saveOffersFor(sub: any, reason?: CancelReason): SaveOffer[] {
     { save_offer_id: 'delay30', kind: 'delay_30' },
     { save_offer_id: 'slower', kind: 'slower_cadence' },
     { save_offer_id: 'discount_next', kind: 'discount_next', discount_percent: SAVE_DISCOUNT_PERCENT() },
+    { save_offer_id: 'save-qty-1', kind: 'swap_product' }, // drop to 1 pouch / month (ids aligned with datsites portal/sub-adapter.ts)
     { save_offer_id: 'swap', kind: 'swap_product' },
   ]
   const byReason: Record<string, string[]> = {
-    too_much_product: ['skip', 'delay30', 'slower'], too_expensive: ['discount_next', 'slower', 'pause30'],
+    too_much_product: ['save-qty-1', 'skip', 'delay30', 'slower'], too_expensive: ['discount_next', 'slower', 'pause30'],
     no_results: ['swap', 'pause30'], taste_or_format: ['swap', 'skip'], side_effect: ['pause30'], moving_or_travel: ['pause30', 'delay30'], other: ['skip', 'pause30'],
   }
   if (!reason) return all
-  return all.filter(o => (byReason[reason] ?? byReason.other).includes(o.save_offer_id))
+  return (byReason[reason] ?? byReason.other).map(id => all.find(o => o.save_offer_id === id)!).filter(Boolean) // reason order = presentation order
 }
 
 async function lifecycle(container: any, sub: any, name: any, extra: object = {}) {
