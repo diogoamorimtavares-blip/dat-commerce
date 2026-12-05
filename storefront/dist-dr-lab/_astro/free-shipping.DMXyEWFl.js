@@ -1,0 +1,1 @@
+import{b as u}from"./ShopifyCartProvider.DSY5efCe.js";function m(e,n){if(!n||n<=0)return null;const r=u(e),a=Math.max(0,n-r),c=Math.max(0,Math.min(100,Math.round(r/n*100)));return{threshold:{amount:(n/100).toFixed(2),currencyCode:e.currencyCode},remaining:{amount:(a/100).toFixed(2),currencyCode:e.currencyCode},percent:c,qualified:r>=n}}export{m as f};

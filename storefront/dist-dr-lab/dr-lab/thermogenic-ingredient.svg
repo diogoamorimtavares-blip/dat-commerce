@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" width="600" height="600" role="img" aria-label="Ingredient graphic: a bone card of clinically-studied botanical icon chips for Ritora Thermogenic, including a green-tea leaf, a warming capsicum, a botanical sprig and a bioavailable droplet, in an evergreen and amber palette">
+  <defs>
+    <radialGradient id="bg" cx="46%" cy="30%" r="90%">
+      <stop offset="0%" stop-color="#FBFAF5"/>
+      <stop offset="60%" stop-color="#F1EEE2"/>
+      <stop offset="100%" stop-color="#E4E9DD"/>
+    </radialGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#F7F4EC"/>
+    </linearGradient>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="11"/>
+    </filter>
+  </defs>
+
+  <rect width="600" height="600" fill="url(#bg)"/>
+  <ellipse cx="300" cy="546" rx="196" ry="22" fill="#204D38" opacity="0.14" filter="url(#soft)"/>
+  <rect x="70" y="90" width="460" height="440" rx="24" fill="url(#card)" stroke="#E7E3D6" stroke-width="1"/>
+
+  <text x="300" y="140" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="12" letter-spacing="3" fill="#2F6B4D">CLINICALLY-STUDIED BOTANICALS</text>
+  <text x="300" y="172" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="26" font-weight="800" fill="#1A241D">What's working inside</text>
+  <rect x="272" y="186" width="56" height="3" rx="1.5" fill="#D98A3D"/>
+
+  <!-- chip 1: green tea leaf -->
+  <g transform="translate(176,244)">
+    <circle cx="0" cy="0" r="44" fill="#DBE7DD" stroke="#C7D6C4" stroke-width="1"/>
+    <path d="M0 -30 C 20 -18 20 18 0 32 C -20 18 -20 -18 0 -30 Z" fill="#2F6B4D"/>
+    <path d="M0 -24 L0 26" stroke="#DBE7DD" stroke-width="2"/>
+    <path d="M0 -6 L12 -13 M0 4 L-12 -3 M0 14 L11 8" stroke="#DBE7DD" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+    <text x="0" y="68" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="16" font-weight="700" fill="#1A241D">Green tea</text>
+    <text x="0" y="88" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="12" fill="#5B6A60">catechins</text>
+  </g>
+
+  <!-- chip 2: capsicum -->
+  <g transform="translate(424,244)">
+    <circle cx="0" cy="0" r="44" fill="#F6E6CF" stroke="#E6C9A0" stroke-width="1"/>
+    <path d="M-2 -14 C 15 -10 23 8 14 24 C 8 34 -9 37 -15 25 C -20 15 -16 -10 -2 -14 Z" fill="#D98A3D"/>
+    <path d="M-2 -14 C -5 -24 7 -30 15 -26" stroke="#2F6B4D" stroke-width="4" fill="none" stroke-linecap="round"/>
+    <ellipse cx="-4" cy="0" rx="5" ry="10" fill="#ffffff" opacity="0.35"/>
+    <text x="0" y="68" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="16" font-weight="700" fill="#1A241D">Capsicum</text>
+    <text x="0" y="88" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="12" fill="#5B6A60">warming</text>
+  </g>
+
+  <!-- chip 3: botanical sprig -->
+  <g transform="translate(176,404)">
+    <circle cx="0" cy="0" r="44" fill="#DBE7DD" stroke="#C7D6C4" stroke-width="1"/>
+    <path d="M0 30 L0 -20" stroke="#204D38" stroke-width="3" stroke-linecap="round"/>
+    <path d="M0 -4 C -18 -8 -22 -24 -6 -30 C -2 -16 0 -8 0 -4 Z" fill="#2F6B4D"/>
+    <path d="M0 8 C 18 4 22 -12 6 -18 C 2 -4 0 4 0 8 Z" fill="#357A57"/>
+    <text x="0" y="68" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="16" font-weight="700" fill="#1A241D">Botanicals</text>
+    <text x="0" y="88" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="12" fill="#5B6A60">standardised</text>
+  </g>
+
+  <!-- chip 4: droplet -->
+  <g transform="translate(424,404)">
+    <circle cx="0" cy="0" r="44" fill="#DBE7DD" stroke="#C7D6C4" stroke-width="1"/>
+    <path d="M0 -30 C 16 -6 22 8 10 22 A 18 18 0 1 1 -10 22 C -22 8 -16 -6 0 -30 Z" fill="#2F6B4D"/>
+    <ellipse cx="-6" cy="8" rx="5" ry="8" fill="#DBE7DD" opacity="0.55"/>
+    <circle cx="7" cy="-2" r="3" fill="#D98A3D"/>
+    <text x="0" y="68" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="16" font-weight="700" fill="#1A241D">Bioavailable</text>
+    <text x="0" y="88" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="12" fill="#5B6A60">absorption</text>
+  </g>
+</svg>

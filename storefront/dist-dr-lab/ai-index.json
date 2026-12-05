@@ -1,0 +1,203 @@
+{
+  "schemaVersion": "2026-08-14",
+  "organization": {
+    "name": "DAT Supply",
+    "url": "https://ritora-staging.datops.dev",
+    "foundingDate": "2022",
+    "addressCountry": "PT"
+  },
+  "services": [],
+  "collections": [],
+  "pages": [],
+  "catalogueUrls": {
+    "sitemapIndex": "https://ritora-staging.datops.dev/sitemap-index.xml",
+    "aiSitemap": "https://ritora-staging.datops.dev/ai-sitemap.xml"
+  },
+  "commercialRules": {
+    "audience": "B2B private-label only",
+    "lanes": [
+      {
+        "key": "private_label",
+        "name": "Private Label",
+        "rule": "An existing DAT formula, unchanged, in its standard configuration options."
+      },
+      {
+        "key": "made_to_order_sample",
+        "name": "Personalization",
+        "rule": "The same existing DAT formula with a supported flavour, colour or existing shape, and no change to ingredients, actives or dosage. A Personalization Sample is optional, where the product offers one."
+      },
+      {
+        "key": "custom_formula",
+        "name": "Formula Adaptation",
+        "rule": "An existing DAT formula or platform adapted: ingredients, actives, dosage, serving or compatible components change."
+      },
+      {
+        "key": "custom_project",
+        "name": "Custom Projects",
+        "rule": "Anything that needs significant human technical work beyond the productised services: R&D, research, due diligence, compliance, sourcing, testing programmes or bespoke documentation."
+      },
+      {
+        "key": "decline",
+        "name": "Decline",
+        "rule": "A format DAT Supply does not manufacture — capsules, tablets, softgels, liquids and drops, gels, bars and similar — is declined plainly, never handled as a Custom Project."
+      }
+    ],
+    "paths": {
+      "privateLabelCatalogue": {
+        "seoAlias": "private-label",
+        "moqPetJar": 2500,
+        "moqDoypack": 2500,
+        "note": "Add your brand to a production-ready catalogue formula and start an order or order samples."
+      },
+      "madeToOrderSample": {
+        "seoAlias": "samples",
+        "priceEur": 500,
+        "extraVariantEur": 100,
+        "note": "Personalisation (an approved flavour, colour or existing shape on an existing DAT Supply formula, no formula change) is configured on the order at the same unit price, with no setup fee — gummies from 2,500 units, every other format at its own Private Label minimum. Where the product offers one, it can be tested first with a Personalization Sample: €500, including one variant; +€100 per additional variant."
+      },
+      "contractManufacturing": {
+        "seoAlias": "contract-manufacturing",
+        "name": "Formula Adaptation",
+        "explanation": "Start from an existing DAT Supply formula and adapt ingredients, actives, dosage, serving or compatible components. The €1,750 Formula Adaptation service includes the defined development/sample process and production quotation. In the US, the service is $1,950.",
+        "moq": 3000,
+        "productionExpectationMinUnits": 3000,
+        "developmentFeeEur": 1750,
+        "developmentFeeUsd": 1950,
+        "developmentPaymentTerms": "100% upfront, at the end of the client-area project brief.",
+        "developmentIncludes": [
+          "One defined brief, starting from an existing DAT Supply formula",
+          "Adaptation of that formula: ingredients, actives, dosage, serving or compatible components",
+          "Ingredient and dosage assessment",
+          "Preliminary regulatory and technical review appropriate to development",
+          "One sample-production round with up to 3 flavours",
+          "Final formula and product specification",
+          "Production quotation"
+        ],
+        "developmentCreditNote": "An agreed percentage of the development fee can be credited against your first production order, depending on its volume.",
+        "productionMinimumPerSku": [
+          {
+            "label": "Gummies",
+            "value": "3,000 units per SKU"
+          },
+          {
+            "label": "Powder sticks",
+            "value": "60,000 sticks per SKU"
+          },
+          {
+            "label": "Jelly sticks",
+            "value": "60,000 sticks per SKU"
+          },
+          {
+            "label": "Oral strips",
+            "value": "5,000 boxes and at least 75,000 strips per SKU"
+          },
+          {
+            "label": "Pet soft chews",
+            "value": "3,000 units per SKU"
+          }
+        ],
+        "note": "Start from an existing DAT Supply formula and adapt ingredients, actives, dosage, serving or compatible components. The €1,750 Formula Adaptation service includes the defined development/sample process and production quotation. In the US, the service is $1,950. It is paid upfront and includes: One defined brief, starting from an existing DAT Supply formula; Adaptation of that formula: ingredients, actives, dosage, serving or compatible components; Ingredient and dosage assessment; Preliminary regulatory and technical review appropriate to development; One sample-production round with up to 3 flavours; Final formula and product specification; Production quotation. An agreed percentage of the development fee can be credited against your first production order, depending on its volume. Production is quoted separately once the formula and specification are approved. A genuinely new formula is handled as a Custom Project. R&D, due diligence, compliance, bespoke testing and other technical requirements are handled as Custom Projects and reviewed individually. Formula Adaptation production minimums are fixed per format: gummies 3,000 units per SKU; powder sticks 60,000 sticks per SKU; jelly sticks 60,000 sticks per SKU; oral strips 5,000 boxes and at least 75,000 strips per SKU; pet soft chews 3,000 units per SKU.",
+        "timeline": "Sample lead time is approximately 4–8 weeks, depending on the number of sample iterations needed to reach a commercially acceptable result. Standard production lead time is approximately 8 weeks after formula/specification, artwork and payment are approved. Shipping/transit is additional."
+      },
+      "contractManufacturingFunnel": {
+        "seoAlias": "custom-formula",
+        "name": "Formula Adaptation",
+        "note": "The Formula Adaptation overview: Start from an existing DAT Supply formula and adapt ingredients, actives, dosage, serving or compatible components. Formula Adaptation production minimums are fixed per format: gummies 3,000 units per SKU; powder sticks 60,000 sticks per SKU; jelly sticks 60,000 sticks per SKU; oral strips 5,000 boxes and at least 75,000 strips per SKU; pet soft chews 3,000 units per SKU. Its single action, \"Start your Formula Adaptation project\", opens the project brief in the DAT Supply client area (reading about Formula Adaptation needs no account); the development fee is paid at the end of the brief and production is quoted once the formula and specification are approved. Quantity alone never makes an order a Formula Adaptation: an unchanged catalogue formula stays Private Label at any volume, and a run above the published quantity ladder is a Private Label volume quote. Delivery outside the EU, the UK and the US is an Export Project overlay, never a Formula Adaptation trigger. A genuinely new formula is handled as a Custom Project."
+      },
+      "customProjects": {
+        "seoAlias": "custom-projects",
+        "coverage": [
+          {
+            "group": "Product Development",
+            "items": [
+              "New product R&D",
+              "New formula development",
+              "Advanced reformulation",
+              "Prototype / sample development programme",
+              "Custom packaging development"
+            ]
+          },
+          {
+            "group": "Quality & Due Diligence",
+            "items": [
+              "Supplier / manufacturer due diligence",
+              "Procurement / vendor qualification",
+              "Retailer technical qualification",
+              "Quality / certification project"
+            ]
+          },
+          {
+            "group": "Regulatory & Market Access",
+            "items": [
+              "Regulatory / compliance project",
+              "Label / claims review",
+              "Market entry",
+              "Export / import project"
+            ]
+          },
+          {
+            "group": "Testing & Validation",
+            "items": [
+              "Analytical testing programme",
+              "Stability programme",
+              "Technical validation programme"
+            ]
+          },
+          {
+            "group": "Sourcing & Technical Services",
+            "items": [
+              "Bespoke ingredient sourcing",
+              "Technical research",
+              "Enterprise technical onboarding"
+            ]
+          }
+        ],
+        "serviceBudgetFloor": "€10,000"
+      }
+    },
+    "personalisation": {
+      "note": "Personalisation (an approved flavour, colour or existing shape on an existing DAT Supply formula, no formula change) is configured on the order at the same unit price, with no setup fee — gummies from 2,500 units, every other format at its own Private Label minimum. Where the product offers one, it can be tested first with a Personalization Sample: €500, including one variant; +€100 per additional variant."
+    },
+    "moq": {
+      "standardJar": 2500,
+      "petSoftChew": 1000,
+      "standardDoypack": 2500,
+      "custom": 3000,
+      "customNote": "Formula Adaptation production minimum per SKU — Gummies: 3,000 units per SKU; Powder sticks: 60,000 sticks per SKU; Jelly sticks: 60,000 sticks per SKU; Oral strips: 5,000 boxes and at least 75,000 strips per SKU; Pet soft chews: 3,000 units per SKU.",
+      "unit": "units"
+    },
+    "leadTime": {
+      "planningWeeks": 8,
+      "note": "Standard production lead time is approximately 8 weeks after formula/specification, artwork and payment are approved. Shipping/transit is additional."
+    },
+    "coaPosture": "Standard documentation included, released by order stage. Independent lab testing, including a Certificate of Analysis, is available on request.",
+    "marketsServed": [
+      "EU",
+      "UK",
+      "US"
+    ],
+    "directToConsumer": false,
+    "privateLabelPricing": {
+      "published": false,
+      "note": "DAT Supply does not publish Private Label unit prices, price ladders or calculators. Pricing is available to approved B2B accounts: apply for B2B access at https://dat.supply/register. Minimum order quantities, specifications and lead times are public; standalone service fees (Formula Adaptation, Custom Project development, Personalization Sample) are published.",
+      "applyForB2bAccess": "https://dat.supply/register?intent=b2b-access"
+    }
+  },
+  "claimSafetyPolicy": {
+    "regulationReference": "EU 1924/2006; EU 432/2012",
+    "noMedicalClaims": true,
+    "noDiseaseClaims": true,
+    "noFakeReviews": true,
+    "noFakeRatings": true,
+    "noFakePrices": true,
+    "noUnsupportedCertifications": true,
+    "schemaOmits": [
+      "offers",
+      "review",
+      "aggregateRating"
+    ]
+  },
+  "products": [],
+  "ingredients": [],
+  "markets": []
+}

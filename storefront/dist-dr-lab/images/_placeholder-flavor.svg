@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Flavor image placeholder">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#faf8f4"/>
+      <stop offset="100%" stop-color="#f1ece2"/>
+    </linearGradient>
+    <radialGradient id="g" cx="0.5" cy="0.45" r="0.55">
+      <stop offset="0%" stop-color="#d9c39e" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#d9c39e" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="600" height="600" fill="url(#bg)"/>
+  <rect width="600" height="600" fill="url(#g)"/>
+  <g transform="translate(300 270)" fill="none" stroke="#1e3557" stroke-opacity="0.20" stroke-width="3">
+    <circle r="90"/>
+    <circle r="55"/>
+  </g>
+  <text x="300" y="500" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="15" font-weight="600" fill="#1e3557" fill-opacity="0.55" letter-spacing="2">DAT SUPPLY · FLAVOR</text>
+</svg>

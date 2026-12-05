@@ -1,0 +1,44 @@
+
+
+# --- offer slug migration: product URLs now say what the product is ---------
+# Operator-curated. `/offer/thermogenic-gummies/` and `/offer/sleep-gummies/`
+# are live ad destinations; the products are now `metabolism` and `relax`.
+#
+# Placed ABOVE the prune cross-site block on purpose: `prune-site-routes.ts`
+# and `regen-cross-site-redirects.ts` both strip every rule BETWEEN the marker
+# and the end of its block, so a rule written below it is silently deleted on
+# the next build. Same convention as generated/redirects/tuttibear.com.
+#
+# Cloudflare evaluates top-down, first match wins, and appends the incoming
+# query string to a 301 whose target carries none — so utm_*/fbclid/gclid
+# survive the hop and paid attribution is preserved.
+/offer/thermogenic-gummies/                        /offer/metabolism/                                           301
+/offer/thermogenic-gummies                         /offer/metabolism/                                           301
+/es/offer/thermogenic-gummies/                     /es/offer/metabolism/                                        301
+/es/offer/thermogenic-gummies                      /es/offer/metabolism/                                        301
+/fr/offer/thermogenic-gummies/                     /fr/offer/metabolism/                                        301
+/fr/offer/thermogenic-gummies                      /fr/offer/metabolism/                                        301
+/offer/sleep-gummies/                              /offer/relax/                                                301
+/offer/sleep-gummies                               /offer/relax/                                                301
+/es/offer/sleep-gummies/                           /es/offer/relax/                                             301
+/es/offer/sleep-gummies                            /es/offer/relax/                                             301
+/fr/offer/sleep-gummies/                           /fr/offer/relax/                                             301
+/fr/offer/sleep-gummies                            /fr/offer/relax/                                             301
+# Funnel + checkout entry points for the same two products.
+/l/thermogenic-gummies/                            /l/metabolism/                                               301
+/l/sleep-gummies/                                  /l/relax/                                                    301
+/o/thermogenic-gummies/                            /o/metabolism/                                               301
+/o/sleep-gummies/                                  /o/relax/                                                    301
+/checkout/thermogenic-gummies/                     /checkout/metabolism/                                        301
+/checkout/sleep-gummies/                           /checkout/relax/                                             301
+
+# --- prune-site-routes: cross-site redirects -----------------------
+# Auto-generated from SITE_ROUTE_POLICY (src/lib/site-routes.ts) for site=site-direct-response-lab
+# Written by both scripts/prune-site-routes.ts (build) and
+# scripts/regen-cross-site-redirects.ts (committed-file regen) — byte-identical
+# output by construction, so a build never dirties the committed file.
+# When a denied family is requested on this site, 301 to the
+# ESTATE-SAFE target for this site (same estate only — a consumer
+# site never 301s to a DAT Supply host; see denialRedirect() in
+# src/lib/site-routes.ts). Families with no same-estate target are
+# intentionally absent → they fall through to a genuine 404.

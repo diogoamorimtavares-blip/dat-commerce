@@ -1,0 +1,14 @@
+# Ritora
+
+> Ritora — experimental direct-response wellness gummies storefront.
+
+## Offers
+- /offer/metabolism/
+- /offer/relax/
+- /offer/thermogenic-trial/
+
+## Legal
+- /legal/terms/
+- /legal/privacy/
+- /legal/refunds/
+- /legal/subscriptions/

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Ritora Relax kraft pouch, angled view">
+  <defs>
+    <linearGradient id="kraft" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#DBC29B"/><stop offset=".55" stop-color="#C7A87C"/><stop offset="1" stop-color="#A8865C"/>
+    </linearGradient>
+    <linearGradient id="seal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#C7A87C"/><stop offset="1" stop-color="#A8865C"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#221F1A" stop-opacity=".14"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#6D5099"/><stop offset="1" stop-color="#6D5099" stop-opacity=".72"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="600" fill="#F7F3EA"/><g transform="translate(300,300) rotate(-7) translate(-300,-300)"><g transform="translate(150,80) scale(1.0)">
+    <ellipse cx="150" cy="432" rx="118" ry="15" fill="#221F1A" opacity=".13"/>
+    <!-- gusseted body: wider at the base, softly rounded shoulders -->
+    <path d="M38 92 Q34 66 60 62 L240 62 Q266 66 262 92 L272 388 Q276 424 240 428 L60 428 Q24 424 28 388 Z" fill="url(#kraft)"/>
+    <path d="M38 92 Q34 66 60 62 L240 62 Q266 66 262 92 L272 388 Q276 424 240 428 L60 428 Q24 424 28 388 Z" fill="url(#sheen)"/>
+    <!-- pinch seal + tear notch -->
+    <path d="M52 62 L248 62 L244 34 Q244 24 232 24 L68 24 Q56 24 56 34 Z" fill="url(#seal)"/>
+    <path d="M56 40 h188" stroke="#221F1A" stroke-opacity=".16" stroke-width="2" stroke-dasharray="7 5"/>
+    <path d="M244 46 l12 7 -12 7 z" fill="#A8865C"/>
+    <!-- base gusset shadow -->
+    <path d="M30 392 Q150 410 270 392 L272 400 Q150 418 28 400 Z" fill="#221F1A" opacity=".08"/>
+    <!-- label -->
+    <rect x="58" y="128" width="184" height="214" rx="12" fill="#F7F3EA"/>
+    <rect x="58" y="128" width="184" height="8" rx="4" fill="url(#accent)"/>
+    <text x="150" y="176" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="30" font-weight="700" fill="#14432F" letter-spacing="-.5">Ritora</text>
+    <rect x="118" y="188" width="64" height="2" fill="#6D5099" opacity=".55"/>
+    <text x="150" y="230" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="27" font-weight="700" fill="#221F1A">Relax</text>
+    <text x="150" y="256" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="9.5" font-weight="700" fill="#6D5099" letter-spacing="1.1">ASHWAGANDHA + L&#8209;THEANINE</text>
+    <rect x="78" y="276" width="144" height="26" rx="13" fill="#6D5099" opacity=".13"/>
+    <text x="150" y="293" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="9.5" font-weight="700" fill="#14432F" letter-spacing=".5">200 mg ASHWAGANDHA</text>
+    <text x="150" y="322" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#221F1A" opacity=".72" letter-spacing=".8">2 GUMMIES A DAY</text>
+  </g></g>
+</svg>

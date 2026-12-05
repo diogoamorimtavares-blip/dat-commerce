@@ -1,0 +1,4 @@
+.dev.vars
+.wrangler/
+.wrangler-state/
+node_modules/

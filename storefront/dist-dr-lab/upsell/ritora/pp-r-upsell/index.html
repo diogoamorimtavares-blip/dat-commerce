@@ -1,0 +1,200 @@
+<!DOCTYPE html><html lang="en" data-brand="ritora"> <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="generator" content="Astro v5.18.1"><meta name="theme-color" content="#2E2A55"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232E2A55'/%3E%3Ctext x='16' y='23' font-family='sans-serif' font-size='20' font-weight='800' fill='white' text-anchor='middle'%3ER%3C/text%3E%3C/svg%3E"><title>3 × Ritora Thermogenic — Ritora</title><meta name="description" content="An optional add-on before your confirmation."><meta name="robots" content="noindex, nofollow"><link rel="canonical" href="https://ritora-staging.datops.dev/upsell/ritora/pp-r-upsell/"><meta property="og:type" content="website"><meta property="og:site_name" content="Ritora"><meta property="og:title" content="3 × Ritora Thermogenic — Ritora"><script>(function(){
+var hostMap={"ritora.shop":"G-YVQQ15L40T","www.ritora.shop":"G-YVQQ15L40T"};
+var host=(location.hostname||"").toLowerCase();
+var id=hostMap[host]||"";
+if(!/^G-[A-Z0-9]{6,12}$/.test(id))return;
+window.dataLayer=window.dataLayer||[];
+// Reached through window, not through the bare global the DAT snippet uses.
+// Identical in a browser, where the assignment above creates that global — but
+// it is what lets this snippet be lifted out of the built page and executed
+// against a fake window, which is how the bridge below is tested.
+function gtag(){window.dataLayer.push(arguments);}
+window.gtag=window.gtag||gtag;
+gtag('js',new Date());
+gtag('config',id);
+// THE BRIDGE. Without it this property would record page_view and nothing else.
+//
+// Every funnel event this storefront raises is pushed as a GTM-STYLE OBJECT —
+// {event:'checkout_started', ...props} — by two emitters that are deliberately
+// vendor-neutral: track() in direct-response/analytics/events.ts (buy box,
+// offers, upsells) and DataLayerDomainEventSink in direct-response/events/sink.ts
+// (the checkout controller). A GTM container reads that shape. gtag does NOT:
+// to gtag, dataLayer is its own command queue of Arguments objects, and a plain
+// object sitting in it is data it will never look at. So checkout, payment,
+// upsell and experiment events would all have been silently absent.
+//
+// Hooking push() rather than editing the two emitters keeps the event layer
+// free of vendor SDKs — which is the property that let it serve PostHog, GTM
+// and now GA4 without knowing about any of them — and covers any emitter added
+// later for free.
+function isEvent(o){
+// An Arguments object is gtag's own push coming back round; forwarding one
+// would recurse forever. Everything else must carry a GA4-legal event name.
+return o&&typeof o==='object'
+&&Object.prototype.toString.call(o)!=='[object Arguments]'
+&&typeof o.event==='string'
+&&/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(o.event);
+}
+function forward(o){
+if(!isEvent(o))return;
+var params={},k;
+for(k in o){if(k!=='event'&&Object.prototype.hasOwnProperty.call(o,k))params[k]=o[k];}
+gtag('event',o.event,params);
+}
+// Anything already queued before this ran — an island that hydrated first, or a
+// second copy of this tag — is drained, then every later push is forwarded.
+// Installed once. A second wrap would forward every event twice and double
+// every count in the property.
+if(!window.__ritoraGaBridge){
+try{
+window.__ritoraGaBridge=1;
+var existing=window.dataLayer.slice();
+var push=window.dataLayer.push.bind(window.dataLayer);
+window.dataLayer.push=function(){
+var r=push.apply(null,arguments);
+for(var i=0;i<arguments.length;i++){try{forward(arguments[i]);}catch(e){}}
+return r;
+};
+for(var j=0;j<existing.length;j++){try{forward(existing[j]);}catch(e){}}
+}catch(e){}
+}
+// LOADED IMMEDIATELY, unlike the DAT tag, which defers the library to browser
+// idle to keep it off a corporate page's critical path.
+//
+// That trade is wrong on this surface. A deferred library means a visitor who
+// leaves before idle — or before the 3s fallback — never fetches gtag.js at
+// all, and the queued page_view dies with the document. The visits it drops are
+// exactly the fastest bounces, so bounce rate and landing-page performance come
+// back systematically flattering. On a direct-response storefront those two
+// numbers are what the operator optimises against, which makes a biased
+// measurement worse than a slightly later LCP. The async attribute still keeps
+// the fetch off the parser.
+var s=document.createElement('script');
+s.async=true;
+s.src='https://www.googletagmanager.com/gtag/js?id='+encodeURIComponent(id);
+document.head.appendChild(s);
+})();</script> <script>window.__RITORA_TRACKING_CFG__={"ctx":{"landingPageType":"","landingEntityId":"","market":"","language":""}};</script> <script type="module" src="/_astro/RitoraTracking.astro_astro_type_script_index_0_lang.CMg0S6Sg.js"></script><link rel="stylesheet" href="/_astro/style.BHnyBlhm.css"><script type="module" src="/_astro/page.BT_9kWGp.js"></script></head> <body class="min-h-screen flex flex-col antialiased bg-[var(--ds-surface)] text-[var(--ds-ink)]" style="font-family:system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"> <a href="#ritora-main" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-[var(--ds-brand)] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white">Skip to content</a> <!-- Minimal confirmation header: wordmark + secure-order reassurance. --> <header class="border-b border-[var(--ds-border)] bg-[var(--ds-surface)]"> <div class="mx-auto flex w-full max-w-2xl items-center justify-between px-4 py-3.5 sm:px-6"> <span class="dr-display text-xl font-extrabold tracking-tight text-[var(--ds-brand)]">Ritora</span> <span class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ds-ink-muted)]"> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+Secure order
+</span> </div> </header> <main id="ritora-main" tabindex="-1" class="flex-1"> <div class="mx-auto w-full max-w-2xl px-4 py-6 sm:px-6 sm:py-10">  <div class="mx-auto w-full max-w-[640px] px-4 pt-5 sm:px-6"> <nav aria-label="Checkout progress" class="mb-6"> <ol class="flex items-center gap-2"> <li class="flex flex-1 items-center gap-2"> <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold bg-[var(--ds-success)] text-white"> ✓ </span> <span class="hidden text-xs font-medium sm:inline text-[var(--ds-ink-subtle)]">Order confirmed</span> <span class="h-px flex-1 bg-[var(--ds-border)]" aria-hidden="true"></span> </li><li class="flex flex-1 items-center gap-2"> <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold bg-[var(--ds-brand)] text-white" aria-current="step"> 2 </span> <span class="hidden text-xs font-medium sm:inline text-[var(--ds-ink)]">Members-only offers</span> <span class="h-px flex-1 bg-[var(--ds-border)]" aria-hidden="true"></span> </li><li class="flex flex-1 items-center gap-2"> <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold bg-[var(--ds-surface-muted)] text-[var(--ds-ink-subtle)] ring-1 ring-[var(--ds-border)]"> 3 </span> <span class="hidden text-xs font-medium sm:inline text-[var(--ds-ink-subtle)]">All set</span>  </li> </ol> </nav> </div> <section class="py-5 sm:py-6"> <div class="mx-auto w-full max-w-[640px] px-4 sm:px-6"><div class="flex items-start gap-2.5 rounded-[var(--ds-radius-lg)] bg-[var(--ds-success-soft)] px-4 py-3"> <span class="mt-px inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ds-success)] text-[11px] font-bold text-white" aria-hidden="true">✓</span> <p class="text-[15px] leading-snug text-[var(--ds-ink)]">Your original order is confirmed and on its way. Everything below is optional — declining changes nothing about what you just bought.</p> </div></div> </section><section class="py-5 sm:py-6"> <div class="mx-auto w-full max-w-[640px] px-4 sm:px-6"><!--
+  The PROMISE leads, the product follows.
+
+  A shopper on a 390-wide screen gets roughly one headline and one image above
+  the fold. Putting the render first spends that budget on something they have
+  already bought and pushes the offer out of sight; putting the headline first
+  means the first thing in view is the reason to keep reading. The image is
+  still the LCP element either way, so nothing is lost on speed.
+--><header class="mb-4"> <p class="dr-eyebrow mb-1.5 text-[var(--ds-accent)]">One last thing before you go</p> <h1 class="dr-display text-[var(--ds-ink)] text-[26px] leading-[1.15] sm:text-[34px]">Lock in the rest of your 90-day routine</h1> </header> <p class="text-[16px] leading-relaxed text-[var(--ds-ink-muted)]">You have one pouch on the way. Add three more now at a price we only offer on this page, and your routine is covered for the next three months.</p> <p class="mt-3 inline-block rounded-[var(--ds-radius-pill)] bg-[var(--ds-accent-soft)] px-3 py-1.5 text-[13px] font-bold text-[var(--ds-accent)]">Members-only add-on price</p> <div class="mt-5 overflow-hidden rounded-[var(--ds-radius-2xl)] px-6 py-6" style="background:radial-gradient(120% 90% at 50% 15%, var(--ds-surface) 0%, var(--ds-surface-muted) 70%, var(--ds-surface-alt) 100%);"> <img src="/ritora/thermogenic-jar.svg" alt="Ritora Metabolism pouch" width="300" height="400" loading="eager" fetchpriority="high" decoding="async" class="mx-auto block h-auto w-full max-w-[168px] object-contain drop-shadow-[0_16px_28px_rgba(0,0,0,0.18)] sm:max-w-[220px]"> </div></div> </section><section class="py-7 sm:py-10"> <div class="mx-auto w-full max-w-[640px] px-4 sm:px-6"><div class="rounded-[var(--ds-radius-2xl)] bg-[var(--ds-surface-muted)] px-4 py-6"> <div class="flex items-end justify-center" role="img" aria-label="3 Ritora Ritora Metabolism pouches"> <img src="/ritora/thermogenic-jar.svg" alt="" aria-hidden="true" width="132" height="176" loading="lazy" decoding="async" class="h-auto shrink-0 drop-shadow-[0_12px_20px_rgba(0,0,0,0.16)]" style="width:132px;z-index:0;"><img src="/ritora/thermogenic-jar.svg" alt="" aria-hidden="true" width="132" height="176" loading="lazy" decoding="async" class="h-auto shrink-0 drop-shadow-[0_12px_20px_rgba(0,0,0,0.16)]" style="width:132px;margin-left:-29px;z-index:3;"><img src="/ritora/thermogenic-jar.svg" alt="" aria-hidden="true" width="132" height="176" loading="lazy" decoding="async" class="h-auto shrink-0 drop-shadow-[0_12px_20px_rgba(0,0,0,0.16)]" style="width:132px;margin-left:-29px;z-index:2;"> </div> <p class="mt-4 text-center text-[16px] font-bold text-[var(--ds-ink)]">3 × Ritora Metabolism</p> <p class="mt-1.5 text-center"> <span class="inline-block rounded-[var(--ds-radius-pill)] bg-[var(--ds-brand-soft)] px-3 py-1 text-[13px] font-bold text-[var(--ds-brand-strong)]">90-day supply</span> </p> </div></div> </section><section class="py-5 sm:py-6"> <div class="mx-auto w-full max-w-[640px] px-4 sm:px-6"><div class="text-center"> <button type="button" data-ritora-cta="accept" data-ritora-cta-position="hero" class="inline-flex min-h-[52px] w-full items-center justify-center rounded-[var(--ds-radius-button)] px-6 py-4 text-center text-[16px] font-extrabold leading-tight transition disabled:opacity-60 bg-[var(--ds-accent)] text-white shadow-[var(--ds-shadow-cta)] hover:brightness-95">Yes — add 3 to my order (€69.90)</button> <p class="mt-2 text-[13px] text-[var(--ds-ink-subtle)]">Added to the order you just placed.</p> </div></div> </section><section class="py-7 sm:py-10"> <div class="mx-auto w-full max-w-[640px] px-4 sm:px-6"><header class="mb-4">  <h2 class="dr-display text-[var(--ds-ink)] text-[21px] leading-[1.2] sm:text-[26px]">Why 90 days?</h2> </header> <div class="space-y-3"> <p class="text-[15px] leading-relaxed text-[var(--ds-ink-muted)]">A daily supplement is a routine, and routines are decided by what is in the cupboard. Most people who stop taking something did not change their mind — they finished the pouch on a Tuesday, meant to reorder, and three weeks went by.</p><p class="text-[15px] leading-relaxed text-[var(--ds-ink-muted)]">Ninety days takes that decision off the table for a full quarter. One delivery, one price, and the pouch is there every morning without another thought.</p><p class="text-[15px] leading-relaxed text-[var(--ds-ink-muted)]">It is also the cheapest way to buy it. Three pouches at this page price work out well below what the same three cost bought one at a time.</p> </div> </div> </section><section class="py-7 sm:py-10 bg-[var(--ds-surface-muted)]"> <div class="mx-auto w-full max-w-[640px] px-4 sm:px-6"><header class="mb-4">  <h2 class="dr-display text-[var(--ds-ink)] text-[21px] leading-[1.2] sm:text-[26px]">Two versions of the next three months</h2> </header><div class="grid gap-3 sm:grid-cols-2"> <div class="rounded-[var(--ds-radius-xl)] p-4 ring-1 bg-[var(--ds-danger-soft)] ring-[var(--ds-danger)]/25"> <div class="mb-3 flex items-center gap-2"> <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[13px] font-bold text-white bg-[var(--ds-danger)]" aria-hidden="true">✕</span> <h3 class="text-[15px] font-bold text-[var(--ds-ink)]">Skip this page</h3> </div> <ul class="space-y-1.5"> <li class="flex items-start gap-2 text-[14px] leading-snug text-[var(--ds-ink-muted)]"> <span aria-hidden="true" class="text-[var(--ds-danger)]">✕</span> <span>One pouch — 30 daily servings, about a month</span> </li><li class="flex items-start gap-2 text-[14px] leading-snug text-[var(--ds-ink-muted)]"> <span aria-hidden="true" class="text-[var(--ds-danger)]">✕</span> <span>Reorder later at the full single-pouch price</span> </li><li class="flex items-start gap-2 text-[14px] leading-snug text-[var(--ds-ink-muted)]"> <span aria-hidden="true" class="text-[var(--ds-danger)]">✕</span> <span>A second delivery to wait for</span> </li><li class="flex items-start gap-2 text-[14px] leading-snug text-[var(--ds-ink-muted)]"> <span aria-hidden="true" class="text-[var(--ds-danger)]">✕</span> <span>A gap between pouches if you reorder late</span> </li> </ul> </div><div class="rounded-[var(--ds-radius-xl)] p-4 ring-1 bg-[var(--ds-success-soft)] ring-[var(--ds-success)]/30"> <div class="mb-3 flex items-center gap-2"> <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[13px] font-bold text-white bg-[var(--ds-success)]" aria-hidden="true">✓</span> <h3 class="text-[15px] font-bold text-[var(--ds-ink)]">Add three pouches now</h3> </div> <ul class="space-y-1.5"> <li class="flex items-start gap-2 text-[14px] leading-snug text-[var(--ds-ink-muted)]"> <span aria-hidden="true" class="text-[var(--ds-success)]">✓</span> <span>Four pouches — a full 90-day supply</span> </li><li class="flex items-start gap-2 text-[14px] leading-snug text-[var(--ds-ink-muted)]"> <span aria-hidden="true" class="text-[var(--ds-success)]">✓</span> <span>The lowest per-pouch price we offer</span> </li><li class="flex items-start gap-2 text-[14px] leading-snug text-[var(--ds-ink-muted)]"> <span aria-hidden="true" class="text-[var(--ds-success)]">✓</span> <span>Everything in the delivery already on its way</span> </li><li class="flex items-start gap-2 text-[14px] leading-snug text-[var(--ds-ink-muted)]"> <span aria-hidden="true" class="text-[var(--ds-success)]">✓</span> <span>Nothing to reorder until next quarter</span> </li> </ul> </div> </div></div> </section><section class="py-7 sm:py-10"> <div class="mx-auto w-full max-w-[640px] px-4 sm:px-6"><header class="mb-4">  <h2 class="dr-display text-[var(--ds-ink)] text-[21px] leading-[1.2] sm:text-[26px]">Why add it now?</h2> </header><ul class="space-y-2.5"> <li class="flex items-start gap-2.5"> <span class="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ds-success-soft)] text-[12px] font-bold text-[var(--ds-success)]" aria-hidden="true">✓</span> <p class="text-[15px] leading-snug text-[var(--ds-ink)]"> <strong class="font-bold">Ships with your order. </strong> <span class="text-[var(--ds-ink-muted)]">Added to the delivery you just placed — not a second parcel.</span> </p> </li><li class="flex items-start gap-2.5"> <span class="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ds-success-soft)] text-[12px] font-bold text-[var(--ds-success)]" aria-hidden="true">✓</span> <p class="text-[15px] leading-snug text-[var(--ds-ink)]"> <strong class="font-bold">No second checkout. </strong> <span class="text-[var(--ds-ink-muted)]">Your details are already in. Nothing to re-enter.</span> </p> </li><li class="flex items-start gap-2.5"> <span class="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ds-success-soft)] text-[12px] font-bold text-[var(--ds-success)]" aria-hidden="true">✓</span> <p class="text-[15px] leading-snug text-[var(--ds-ink)]"> <strong class="font-bold">One click. </strong> <span class="text-[var(--ds-ink-muted)]">Added the moment you tap. No forms, no card number.</span> </p> </li><li class="flex items-start gap-2.5"> <span class="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ds-success-soft)] text-[12px] font-bold text-[var(--ds-success)]" aria-hidden="true">✓</span> <p class="text-[15px] leading-snug text-[var(--ds-ink)]"> <strong class="font-bold">Same guarantee. </strong> <span class="text-[var(--ds-ink-muted)]">Covered by the same terms as your original order.</span> </p> </li> </ul></div> </section><section class="py-7 sm:py-10"> <div class="mx-auto w-full max-w-[640px] px-4 sm:px-6"><div class="overflow-hidden rounded-[var(--ds-radius-2xl)] bg-[var(--ds-surface)] shadow-[var(--ds-shadow-warm)] ring-1 ring-[var(--ds-border)]"> <div class="px-5 pt-5"> <header class="mb-4">  <h2 class="dr-display text-[var(--ds-ink)] text-[21px] leading-[1.2] sm:text-[26px]">What&#39;s included</h2> </header> <ul class="space-y-2"> <li class="flex items-start gap-2.5 text-[15px] text-[var(--ds-ink)]"> <span class="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ds-success-soft)] text-[12px] font-bold text-[var(--ds-success)]" aria-hidden="true">✓</span> <span>3 × Ritora Metabolism</span> </li><li class="flex items-start gap-2.5 text-[15px] text-[var(--ds-ink)]"> <span class="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ds-success-soft)] text-[12px] font-bold text-[var(--ds-success)]" aria-hidden="true">✓</span> <span>90-day supply</span> </li><li class="flex items-start gap-2.5 text-[15px] text-[var(--ds-ink)]"> <span class="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ds-success-soft)] text-[12px] font-bold text-[var(--ds-success)]" aria-hidden="true">✓</span> <span>Added to the order you just placed</span> </li> </ul> </div> <dl class="mt-4 border-t border-[var(--ds-border)] px-5 py-4"> <div class="flex items-baseline justify-between gap-4 py-1"> <dt class="text-[15px] text-[var(--ds-ink-muted)]">Regular value</dt> <dd class="text-[15px] text-[var(--ds-ink-subtle)] line-through">€104.85</dd> </div> <div class="flex items-baseline justify-between gap-4 py-1"> <dt class="text-[15px] font-bold text-[var(--ds-ink)]">Today's price</dt> <dd class="dr-display text-[26px] font-extrabold leading-none text-[var(--ds-ink)]">€69.90</dd> </div> <div class="mt-2 flex items-center justify-between gap-4 rounded-[var(--ds-radius-lg)] bg-[var(--ds-accent-soft)] px-3 py-2"> <dt class="text-[15px] font-bold text-[var(--ds-accent)]">You save</dt> <dd class="text-[17px] font-extrabold text-[var(--ds-accent)]">€34.95</dd> </div> <p class="mt-2 text-right text-[13px] text-[var(--ds-ink-subtle)]">€23.30 per jar</p>  </dl> <ul class="space-y-1.5 border-t border-[var(--ds-border)] bg-[var(--ds-surface-muted)] px-5 py-4"> <li class="flex items-start gap-2 text-[14px] leading-snug text-[var(--ds-ink-muted)]"> <span class="text-[var(--ds-success)]" aria-hidden="true">✓</span> <span><strong class="font-bold text-[var(--ds-ink)]">One click.</strong> No card details, no second checkout.</span> </li><li class="flex items-start gap-2 text-[14px] leading-snug text-[var(--ds-ink-muted)]"> <span class="text-[var(--ds-success)]" aria-hidden="true">✓</span> <span><strong class="font-bold text-[var(--ds-ink)]">Ships with your order.</strong> Nothing extra to wait for.</span> </li> </ul> </div></div> </section><section class="py-5 sm:py-6"> <div class="mx-auto w-full max-w-[640px] px-4 sm:px-6"><div class="text-center"> <button type="button" data-ritora-cta="accept" data-ritora-cta-position="offer" class="inline-flex min-h-[52px] w-full items-center justify-center rounded-[var(--ds-radius-button)] px-6 py-4 text-center text-[16px] font-extrabold leading-tight transition disabled:opacity-60 bg-[var(--ds-accent)] text-white shadow-[var(--ds-shadow-cta)] hover:brightness-95">Yes — add 3 to my order (€69.90)</button>  </div></div> </section><section class="py-7 sm:py-10"> <div class="mx-auto w-full max-w-[640px] px-4 sm:px-6"><div class="flex items-start gap-4 rounded-[var(--ds-radius-2xl)] bg-[var(--ds-surface)] p-5 ring-1 ring-[var(--ds-border)]"> <div class="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-full text-center text-white shadow-[var(--ds-shadow-cta)]" style="background:var(--ds-brand);" aria-hidden="true"> <span class="dr-display text-[20px] font-extrabold leading-none">90</span> <span class="text-[9px] font-bold uppercase tracking-wide">days</span> </div> <div> <h2 class="dr-display text-[18px] text-[var(--ds-ink)] sm:text-[20px]">Covered by our money-back guarantee</h2> <p class="mt-1.5 text-[14px] leading-relaxed text-[var(--ds-ink-muted)]">This add-on is covered by exactly the same terms as the order you just placed. If it is not for you, contact our support team for a refund.</p> </div> </div></div> </section><section class="py-5 sm:py-6"> <div class="mx-auto w-full max-w-[640px] px-4 sm:px-6"><div class="text-center"> <button type="button" data-ritora-cta="accept" data-ritora-cta-position="final" class="inline-flex min-h-[52px] w-full items-center justify-center rounded-[var(--ds-radius-button)] px-6 py-4 text-center text-[16px] font-extrabold leading-tight transition disabled:opacity-60 bg-[var(--ds-accent)] text-white shadow-[var(--ds-shadow-cta)] hover:brightness-95">Yes — add 3 to my order (€69.90)</button>  </div><div class="mt-4"><div class="text-center"> <button type="button" data-ritora-cta="decline" class="inline-flex min-h-[44px] w-full items-center justify-center px-4 text-[15px] font-medium text-[var(--ds-ink-muted)] underline underline-offset-4 transition hover:text-[var(--ds-ink)] disabled:opacity-60">No thanks — continue to my confirmation</button> </div></div></div> </section><!--
+  The canonical actions island. Rendered ONCE, after the sections, in headless
+  mode: it draws no buttons of its own, it listens for the events the CTA
+  proxies above dispatch and performs the single accept/decline request.
+--><section class="py-5 sm:py-6"> <div class="mx-auto w-full max-w-[640px] px-4 sm:px-6"><style>astro-island,astro-slot,astro-static-slot{display:contents}</style><script>(()=>{var e=async t=>{await(await t())()};(self.Astro||(self.Astro={})).load=e;window.dispatchEvent(new Event("astro:load"));})();</script><script>(()=>{var A=Object.defineProperty;var g=(i,o,a)=>o in i?A(i,o,{enumerable:!0,configurable:!0,writable:!0,value:a}):i[o]=a;var d=(i,o,a)=>g(i,typeof o!="symbol"?o+"":o,a);{let i={0:t=>m(t),1:t=>a(t),2:t=>new RegExp(t),3:t=>new Date(t),4:t=>new Map(a(t)),5:t=>new Set(a(t)),6:t=>BigInt(t),7:t=>new URL(t),8:t=>new Uint8Array(t),9:t=>new Uint16Array(t),10:t=>new Uint32Array(t),11:t=>1/0*t},o=t=>{let[l,e]=t;return l in i?i[l](e):void 0},a=t=>t.map(o),m=t=>typeof t!="object"||t===null?t:Object.fromEntries(Object.entries(t).map(([l,e])=>[l,o(e)]));class y extends HTMLElement{constructor(){super(...arguments);d(this,"Component");d(this,"hydrator");d(this,"hydrate",async()=>{var b;if(!this.hydrator||!this.isConnected)return;let e=(b=this.parentElement)==null?void 0:b.closest("astro-island[ssr]");if(e){e.addEventListener("astro:hydrate",this.hydrate,{once:!0});return}let c=this.querySelectorAll("astro-slot"),n={},h=this.querySelectorAll("template[data-astro-template]");for(let r of h){let s=r.closest(this.tagName);s!=null&&s.isSameNode(this)&&(n[r.getAttribute("data-astro-template")||"default"]=r.innerHTML,r.remove())}for(let r of c){let s=r.closest(this.tagName);s!=null&&s.isSameNode(this)&&(n[r.getAttribute("name")||"default"]=r.innerHTML)}let p;try{p=this.hasAttribute("props")?m(JSON.parse(this.getAttribute("props"))):{}}catch(r){let s=this.getAttribute("component-url")||"<unknown>",v=this.getAttribute("component-export");throw v&&(s+=` (export ${v})`),console.error(`[hydrate] Error parsing props for component ${s}`,this.getAttribute("props"),r),r}let u;await this.hydrator(this)(this.Component,p,n,{client:this.getAttribute("client")}),this.removeAttribute("ssr"),this.dispatchEvent(new CustomEvent("astro:hydrate"))});d(this,"unmount",()=>{this.isConnected||this.dispatchEvent(new CustomEvent("astro:unmount"))})}disconnectedCallback(){document.removeEventListener("astro:after-swap",this.unmount),document.addEventListener("astro:after-swap",this.unmount,{once:!0})}connectedCallback(){if(!this.hasAttribute("await-children")||document.readyState==="interactive"||document.readyState==="complete")this.childrenConnectedCallback();else{let e=()=>{document.removeEventListener("DOMContentLoaded",e),c.disconnect(),this.childrenConnectedCallback()},c=new MutationObserver(()=>{var n;((n=this.lastChild)==null?void 0:n.nodeType)===Node.COMMENT_NODE&&this.lastChild.nodeValue==="astro:end"&&(this.lastChild.remove(),e())});c.observe(this,{childList:!0}),document.addEventListener("DOMContentLoaded",e)}}async childrenConnectedCallback(){let e=this.getAttribute("before-hydration-url");e&&await import(e),this.start()}async start(){let e=JSON.parse(this.getAttribute("opts")),c=this.getAttribute("client");if(Astro[c]===void 0){window.addEventListener(`astro:${c}`,()=>this.start(),{once:!0});return}try{await Astro[c](async()=>{let n=this.getAttribute("renderer-url"),[h,{default:p}]=await Promise.all([import(this.getAttribute("component-url")),n?import(n):()=>()=>{}]),u=this.getAttribute("component-export")||"default";if(!u.includes("."))this.Component=h[u];else{this.Component=h;for(let f of u.split("."))this.Component=this.Component[f]}return this.hydrator=p,this.hydrate},e,this)}catch(n){console.error(`[astro-island] Error hydrating ${this.getAttribute("component-url")}`,n)}}attributeChangedCallback(){this.hydrate()}}d(y,"observedAttributes",["props"]),customElements.get("astro-island")||customElements.define("astro-island",y)}})();</script><astro-island uid="1xoBH9" prefix="r1" component-url="/_astro/RitoraUpsellActions.B-g_3rWV.js" component-export="default" renderer-url="/_astro/client.DU0nXZZ4.js" props="{&quot;stepId&quot;:[0,&quot;pp-r-upsell&quot;],&quot;stepType&quot;:[0,&quot;upsell&quot;],&quot;headless&quot;:[0,true],&quot;oneClick&quot;:[0,true],&quot;template&quot;:[0,&quot;advertorial&quot;],&quot;templateSource&quot;:[0,&quot;default&quot;],&quot;acceptLabel&quot;:[0,&quot;Yes — add 3 to my order (€69.90)&quot;],&quot;declineLabel&quot;:[0,&quot;No thanks — continue to my confirmation&quot;],&quot;fallbackAcceptHref&quot;:[0,&quot;/upsell/ritora/pp-r-sub-thermo/&quot;],&quot;fallbackDeclineHref&quot;:[0,&quot;/upsell/ritora/pp-r-downsell/&quot;]}" ssr client="load" opts="{&quot;name&quot;:&quot;RitoraUpsellActions&quot;,&quot;value&quot;:true}" await-children><div data-ritora-pp-actions="pp-r-upsell" data-ritora-pp-kind="upsell" data-ritora-pp-reconciled="false" data-ritora-pp-oneclick="true"></div><!--astro:end--></astro-island><p class="mt-1 text-center text-[13px] text-[var(--ds-ink-subtle)]">One tap adds this to the order you just placed — no card re-entry.</p></div> </section><div data-ritora-sticky hidden class="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--ds-border)] bg-[var(--ds-surface)]/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-8px_24px_rgba(0,0,0,0.10)] backdrop-blur sm:hidden"> <div class="mx-auto flex max-w-[640px] items-center gap-3"> <div class="min-w-0 flex-1"> <p class="truncate text-[11px] font-semibold uppercase tracking-wide text-[var(--ds-ink-subtle)]">3 × Ritora Thermogenic</p> <p class="dr-display truncate text-[18px] font-extrabold leading-tight text-[var(--ds-ink)]"> €69.90 <span class="ml-1.5 text-[12px] font-bold text-[var(--ds-accent)]">€34.95</span> </p> </div> <button type="button" data-ritora-cta="accept" data-ritora-cta-position="sticky" class="inline-flex min-h-[48px] shrink-0 items-center justify-center rounded-[var(--ds-radius-button)] bg-[var(--ds-accent)] px-5 py-3 text-[15px] font-extrabold text-white shadow-[var(--ds-shadow-cta)] transition hover:brightness-95 disabled:opacity-60">Add to my order</button> </div> </div><script>
+  // Wires every CTA proxy on the page to the one actions island.
+  //
+  // Proxies are plain buttons: they dispatch, the island performs. This script
+  // owns nothing about money — it forwards intent and mirrors busy state, so a
+  // page with five CTAs still has exactly one code path that can charge.
+  ;(() => {
+    const buttons = Array.from(document.querySelectorAll('[data-ritora-cta]'))
+    if (buttons.length === 0) return
+
+    for (const button of buttons) {
+      button.addEventListener('click', () => {
+        if (button.disabled) return
+        const kind = button.getAttribute('data-ritora-cta')
+        const position = button.getAttribute('data-ritora-cta-position') || 'primary'
+        window.dispatchEvent(
+          new CustomEvent(kind === 'decline' ? 'ritora:pp-decline' : 'ritora:pp-accept', {
+            detail: { position: position },
+          }),
+        )
+      })
+    }
+
+    // Busy state, mirrored from the island so every CTA locks together.
+    const accepts = buttons.filter((b) => b.getAttribute('data-ritora-cta') === 'accept')
+    const labels = new Map(accepts.map((b) => [b, b.textContent]))
+    const actions = document.querySelector('[data-ritora-pp-actions]')
+
+    window.addEventListener('ritora:pp-state', (event) => {
+      const status = event.detail && event.detail.status
+      const busy = status === 'processing'
+      for (const button of buttons) {
+        button.disabled = Boolean(busy)
+        button.setAttribute('aria-busy', busy ? 'true' : 'false')
+      }
+      for (const button of accepts) {
+        button.textContent = busy ? 'Adding…' : labels.get(button)
+      }
+
+      // A failure has to reach the person who caused it.
+      //
+      // The island — and so the only error and retry UI — is mounted after every
+      // section. On a long page an accept from the hero CTA that fails would
+      // otherwise leave that button silently re-enabled while the explanation
+      // sat several screens below, unread. Bring them to it, and move focus so
+      // it is announced rather than merely scrolled past.
+      if (status === 'error' && actions) {
+        try {
+          actions.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        } catch (_e) {
+          actions.scrollIntoView()
+        }
+        const alert = actions.querySelector('[role="alert"]')
+        if (alert) {
+          alert.setAttribute('tabindex', '-1')
+          try { alert.focus({ preventScroll: true }) } catch (_e) { alert.focus() }
+        }
+      }
+    })
+
+    // The sticky bar.
+    //
+    // Two rules, and the first one matters more than it looks: it stays hidden
+    // until the shopper has scrolled past the first CTA. Arming it on load
+    // covers the headline of a page they have not started reading — the offer
+    // gets hidden by its own call to action — and it is the one element that
+    // cannot be dismissed. It earns the screen only once the CTA it duplicates
+    // has actually left it.
+    //
+    // After that it simply steps aside whenever any real CTA is on screen, so
+    // it never covers the thing it points at.
+    const sticky = document.querySelector('[data-ritora-sticky]')
+    if (!sticky) return
+    const inlineAccepts = accepts.filter((b) => !sticky.contains(b))
+    if (inlineAccepts.length === 0 || !('IntersectionObserver' in window)) return
+
+    let armed = false
+    const visible = new Set()
+    const firstCta = inlineAccepts[0]
+
+    const sync = () => {
+      sticky.hidden = !armed || visible.size > 0
+    }
+
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) visible.add(entry.target)
+          else visible.delete(entry.target)
+        }
+        sync()
+      },
+      { rootMargin: '-16px 0px -80px 0px' },
+    )
+    for (const button of inlineAccepts) io.observe(button)
+
+    // Armed once the first CTA has been scrolled PAST (not merely seen).
+    const armObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting && entry.boundingClientRect.top < 0) armed = true
+        }
+        sync()
+      },
+      { threshold: 0 },
+    )
+    armObserver.observe(firstCta)
+  })()
+</script>  </div> </main> <!-- Trust footer: tagline + legal + support. --> <footer class="border-t border-[var(--ds-border)] bg-[var(--ds-surface-muted)]"> <div class="mx-auto w-full max-w-2xl px-4 py-6 sm:px-6"> <p class="dr-display text-sm font-semibold text-[var(--ds-ink)]">Better routines. Better days.</p> <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[var(--ds-ink-muted)]"> <a href="/legal/terms/" class="underline decoration-[var(--ds-border-strong)] underline-offset-2 hover:text-[var(--ds-ink)]">Terms</a><a href="/legal/privacy/" class="underline decoration-[var(--ds-border-strong)] underline-offset-2 hover:text-[var(--ds-ink)]">Privacy</a><a href="/legal/subscription/" class="underline decoration-[var(--ds-border-strong)] underline-offset-2 hover:text-[var(--ds-ink)]">Subscription terms</a> <a href="mailto:support@ritora.shop" class="underline decoration-[var(--ds-border-strong)] underline-offset-2 hover:text-[var(--ds-ink)]">support@ritora.shop</a> </div> <p class="mt-3 text-[11px] leading-relaxed text-[var(--ds-ink-subtle)]"> Ritora · Payments appear as “RITORA”.
+          Prototype surface — brand assets and legal identity are placeholders pending sign-off.
+</p> </div> </footer>  </body></html>

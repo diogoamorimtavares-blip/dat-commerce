@@ -1,0 +1,196 @@
+<!DOCTYPE html><html lang="en" data-brand="ritora"> <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="generator" content="Astro v5.18.1"><meta name="theme-color" content="#2E2A55"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232E2A55'/%3E%3Ctext x='16' y='23' font-family='sans-serif' font-size='20' font-weight='800' fill='white' text-anchor='middle'%3ER%3C/text%3E%3C/svg%3E"><title>Ritora post-purchase preview</title><meta name="description" content="Seed a basket and walk the post-purchase funnel."><meta name="robots" content="noindex, nofollow"><link rel="canonical" href="https://ritora-staging.datops.dev/upsell/ritora/start/"><meta property="og:type" content="website"><meta property="og:site_name" content="Ritora"><meta property="og:title" content="Ritora post-purchase preview"><script>(function(){
+var hostMap={"ritora.shop":"G-YVQQ15L40T","www.ritora.shop":"G-YVQQ15L40T"};
+var host=(location.hostname||"").toLowerCase();
+var id=hostMap[host]||"";
+if(!/^G-[A-Z0-9]{6,12}$/.test(id))return;
+window.dataLayer=window.dataLayer||[];
+// Reached through window, not through the bare global the DAT snippet uses.
+// Identical in a browser, where the assignment above creates that global — but
+// it is what lets this snippet be lifted out of the built page and executed
+// against a fake window, which is how the bridge below is tested.
+function gtag(){window.dataLayer.push(arguments);}
+window.gtag=window.gtag||gtag;
+gtag('js',new Date());
+gtag('config',id);
+// THE BRIDGE. Without it this property would record page_view and nothing else.
+//
+// Every funnel event this storefront raises is pushed as a GTM-STYLE OBJECT —
+// {event:'checkout_started', ...props} — by two emitters that are deliberately
+// vendor-neutral: track() in direct-response/analytics/events.ts (buy box,
+// offers, upsells) and DataLayerDomainEventSink in direct-response/events/sink.ts
+// (the checkout controller). A GTM container reads that shape. gtag does NOT:
+// to gtag, dataLayer is its own command queue of Arguments objects, and a plain
+// object sitting in it is data it will never look at. So checkout, payment,
+// upsell and experiment events would all have been silently absent.
+//
+// Hooking push() rather than editing the two emitters keeps the event layer
+// free of vendor SDKs — which is the property that let it serve PostHog, GTM
+// and now GA4 without knowing about any of them — and covers any emitter added
+// later for free.
+function isEvent(o){
+// An Arguments object is gtag's own push coming back round; forwarding one
+// would recurse forever. Everything else must carry a GA4-legal event name.
+return o&&typeof o==='object'
+&&Object.prototype.toString.call(o)!=='[object Arguments]'
+&&typeof o.event==='string'
+&&/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(o.event);
+}
+function forward(o){
+if(!isEvent(o))return;
+var params={},k;
+for(k in o){if(k!=='event'&&Object.prototype.hasOwnProperty.call(o,k))params[k]=o[k];}
+gtag('event',o.event,params);
+}
+// Anything already queued before this ran — an island that hydrated first, or a
+// second copy of this tag — is drained, then every later push is forwarded.
+// Installed once. A second wrap would forward every event twice and double
+// every count in the property.
+if(!window.__ritoraGaBridge){
+try{
+window.__ritoraGaBridge=1;
+var existing=window.dataLayer.slice();
+var push=window.dataLayer.push.bind(window.dataLayer);
+window.dataLayer.push=function(){
+var r=push.apply(null,arguments);
+for(var i=0;i<arguments.length;i++){try{forward(arguments[i]);}catch(e){}}
+return r;
+};
+for(var j=0;j<existing.length;j++){try{forward(existing[j]);}catch(e){}}
+}catch(e){}
+}
+// LOADED IMMEDIATELY, unlike the DAT tag, which defers the library to browser
+// idle to keep it off a corporate page's critical path.
+//
+// That trade is wrong on this surface. A deferred library means a visitor who
+// leaves before idle — or before the 3s fallback — never fetches gtag.js at
+// all, and the queued page_view dies with the document. The visits it drops are
+// exactly the fastest bounces, so bounce rate and landing-page performance come
+// back systematically flattering. On a direct-response storefront those two
+// numbers are what the operator optimises against, which makes a biased
+// measurement worse than a slightly later LCP. The async attribute still keeps
+// the fetch off the parser.
+var s=document.createElement('script');
+s.async=true;
+s.src='https://www.googletagmanager.com/gtag/js?id='+encodeURIComponent(id);
+document.head.appendChild(s);
+})();</script> <script>window.__RITORA_TRACKING_CFG__={"ctx":{"landingPageType":"","landingEntityId":"","market":"","language":""}};</script> <script type="module" src="/_astro/RitoraTracking.astro_astro_type_script_index_0_lang.CMg0S6Sg.js"></script><link rel="stylesheet" href="/_astro/style.BHnyBlhm.css"><script type="module" src="/_astro/page.BT_9kWGp.js"></script></head> <body class="min-h-screen flex flex-col antialiased bg-[var(--ds-surface)] text-[var(--ds-ink)]" style="font-family:system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"> <a href="#ritora-main" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-[var(--ds-brand)] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white">Skip to content</a> <!-- Minimal confirmation header: wordmark + secure-order reassurance. --> <header class="border-b border-[var(--ds-border)] bg-[var(--ds-surface)]"> <div class="mx-auto flex w-full max-w-2xl items-center justify-between px-4 py-3.5 sm:px-6"> <span class="dr-display text-xl font-extrabold tracking-tight text-[var(--ds-brand)]">Ritora</span> <span class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ds-ink-muted)]"> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+Secure order
+</span> </div> </header> <main id="ritora-main" tabindex="-1" class="flex-1"> <div class="mx-auto w-full max-w-2xl px-4 py-6 sm:px-6 sm:py-10">  <div class="rounded-[var(--ds-radius-2xl)] bg-[var(--ds-surface)] p-6 shadow-[var(--ds-shadow-warm)] ring-1 ring-[var(--ds-border)]"> <p class="dr-eyebrow text-[var(--ds-accent)]">QA harness · mock payments</p> <h1 class="dr-display mt-2 text-2xl font-extrabold text-[var(--ds-ink)]">Walk a Ritora post-purchase journey</h1> <p class="mt-2 text-sm text-[var(--ds-ink-muted)]">
+Pick the basket the customer just paid for. This seeds a paid order and drops you into the live funnel —
+      the offers you see are chosen server-side by eligibility, not by this page.
+</p> <!--
+      Presentation picker.
+
+      The scenario decides WHAT the funnel offers (basket and customer state);
+      this decides HOW MUCH STORY wraps it. They are independent on purpose —
+      every journey can be inspected at every depth without a build, and no
+      combination changes the product, price or accept behaviour.
+    --> <fieldset class="mt-5 rounded-[var(--ds-radius-xl)] bg-[var(--ds-surface-muted)] p-3 ring-1 ring-[var(--ds-border)]"> <legend class="px-1 text-xs font-bold uppercase tracking-wide text-[var(--ds-ink-muted)]">Presentation</legend> <div class="mt-1 flex flex-wrap gap-2" role="radiogroup" aria-label="Presentation template"> <button type="button" data-ritora-template="session" aria-pressed="true" class="ritora-tpl rounded-[var(--ds-radius-pill)] px-3 py-1.5 text-xs font-bold ring-1 ring-[var(--ds-border)]">Session default</button> <button type="button" data-ritora-template="short" aria-pressed="false" class="ritora-tpl rounded-[var(--ds-radius-pill)] px-3 py-1.5 text-xs font-bold capitalize ring-1 ring-[var(--ds-border)]">short</button><button type="button" data-ritora-template="advertorial" aria-pressed="false" class="ritora-tpl rounded-[var(--ds-radius-pill)] px-3 py-1.5 text-xs font-bold capitalize ring-1 ring-[var(--ds-border)]">advertorial</button><button type="button" data-ritora-template="long" aria-pressed="false" class="ritora-tpl rounded-[var(--ds-radius-pill)] px-3 py-1.5 text-xs font-bold capitalize ring-1 ring-[var(--ds-border)]">long</button> </div> <p class="mt-2 px-1 text-[11px] leading-snug text-[var(--ds-ink-subtle)]">
+“Session default” follows the configured traffic split. The others force one template for the whole journey.
+</p> </fieldset> <div class="mt-5 space-y-3"> <button type="button" data-ritora-seed="tier-1" class="flex w-full items-center justify-between gap-3 rounded-[var(--ds-radius-xl)] bg-[var(--ds-surface-muted)] px-4 py-4 text-left ring-1 ring-[var(--ds-border)] transition hover:ring-[var(--ds-brand)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ds-brand)]"> <span class="min-w-0"> <span class="block text-sm font-bold text-[var(--ds-ink)]">1 pouch (€24.99)</span> <span class="mt-0.5 block text-xs leading-relaxed text-[var(--ds-ink-muted)]">Below the top pack tier → bulk upsell, then the Sleep cross-sell.</span> <code class="mt-1.5 block text-[11px] text-[var(--ds-ink-subtle)]">?scenario=tier-1</code> </span> <span class="shrink-0 text-[var(--ds-brand)]" aria-hidden="true">→</span> </button><button type="button" data-ritora-seed="tier-2" class="flex w-full items-center justify-between gap-3 rounded-[var(--ds-radius-xl)] bg-[var(--ds-surface-muted)] px-4 py-4 text-left ring-1 ring-[var(--ds-border)] transition hover:ring-[var(--ds-brand)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ds-brand)]"> <span class="min-w-0"> <span class="block text-sm font-bold text-[var(--ds-ink)]">3 pouches — BUY 2, GET 1 FREE (€49.98)</span> <span class="mt-0.5 block text-xs leading-relaxed text-[var(--ds-ink-muted)]">Still below the top tier → same bulk upsell path. No gift below 5 units.</span> <code class="mt-1.5 block text-[11px] text-[var(--ds-ink-subtle)]">?scenario=tier-2</code> </span> <span class="shrink-0 text-[var(--ds-brand)]" aria-hidden="true">→</span> </button><button type="button" data-ritora-seed="tier-3" class="flex w-full items-center justify-between gap-3 rounded-[var(--ds-radius-xl)] bg-[var(--ds-surface-muted)] px-4 py-4 text-left ring-1 ring-[var(--ds-border)] transition hover:ring-[var(--ds-brand)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ds-brand)]"> <span class="min-w-0"> <span class="block text-sm font-bold text-[var(--ds-ink)]">5 pouches — BUY 3, GET 2 FREE + free Sleep gift (€74.97)</span> <span class="mt-0.5 block text-xs leading-relaxed text-[var(--ds-ink-muted)]">Top pack tier → replenishment instead of a bigger bundle, then Sleep continuity.</span> <code class="mt-1.5 block text-[11px] text-[var(--ds-ink-subtle)]">?scenario=tier-3</code> </span> <span class="shrink-0 text-[var(--ds-brand)]" aria-hidden="true">→</span> </button><button type="button" data-ritora-seed="owns-sleep" class="flex w-full items-center justify-between gap-3 rounded-[var(--ds-radius-xl)] bg-[var(--ds-surface-muted)] px-4 py-4 text-left ring-1 ring-[var(--ds-border)] transition hover:ring-[var(--ds-brand)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ds-brand)]"> <span class="min-w-0"> <span class="block text-sm font-bold text-[var(--ds-ink)]">Already owns Sleep</span> <span class="mt-0.5 block text-xs leading-relaxed text-[var(--ds-ink-muted)]">Bought Sleep outright → the Sleep cross-sell is suppressed, not repeated.</span> <code class="mt-1.5 block text-[11px] text-[var(--ds-ink-subtle)]">?scenario=owns-sleep</code> </span> <span class="shrink-0 text-[var(--ds-brand)]" aria-hidden="true">→</span> </button><button type="button" data-ritora-seed="active-subscription" class="flex w-full items-center justify-between gap-3 rounded-[var(--ds-radius-xl)] bg-[var(--ds-surface-muted)] px-4 py-4 text-left ring-1 ring-[var(--ds-border)] transition hover:ring-[var(--ds-brand)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ds-brand)]"> <span class="min-w-0"> <span class="block text-sm font-bold text-[var(--ds-ink)]">Active Thermogenic subscription</span> <span class="mt-0.5 block text-xs leading-relaxed text-[var(--ds-ink-muted)]">Top tier but already subscribed → the subscription offer is skipped.</span> <code class="mt-1.5 block text-[11px] text-[var(--ds-ink-subtle)]">?scenario=active-subscription</code> </span> <span class="shrink-0 text-[var(--ds-brand)]" aria-hidden="true">→</span> </button><button type="button" data-ritora-seed="no-saved-method" class="flex w-full items-center justify-between gap-3 rounded-[var(--ds-radius-xl)] bg-[var(--ds-surface-muted)] px-4 py-4 text-left ring-1 ring-[var(--ds-border)] transition hover:ring-[var(--ds-brand)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ds-brand)]"> <span class="min-w-0"> <span class="block text-sm font-bold text-[var(--ds-ink)]">No reusable payment method</span> <span class="mt-0.5 block text-xs leading-relaxed text-[var(--ds-ink-muted)]">Guest-style checkout → no one-click offer is presented at all.</span> <code class="mt-1.5 block text-[11px] text-[var(--ds-ink-subtle)]">?scenario=no-saved-method</code> </span> <span class="shrink-0 text-[var(--ds-brand)]" aria-hidden="true">→</span> </button> </div> <p class="mt-4 text-xs text-[var(--ds-ink-subtle)]" id="ritora-seed-status" role="status" aria-live="polite"></p> <!--
+      Surface-readiness, read from the Worker's own capability diagnostic.
+
+      Two deployment facts decide whether these journeys are walkable, and
+      neither is visible from the page itself: seeding requires the resolved
+      provider to be the MOCK, and accepting requires durable writes on a
+      preview surface. Showing them up front means a misconfigured surface is
+      obvious here, rather than as an opaque failure on the first YES.
+    --> <div class="mt-5 border-t border-[var(--ds-border)] pt-4"> <p class="text-xs font-bold uppercase tracking-wide text-[var(--ds-ink-muted)]">Surface readiness</p> <dl class="mt-2 space-y-1 text-xs text-[var(--ds-ink-muted)]" id="ritora-health"><dd>Checking…</dd></dl> </div> </div>  </div> </main> <!-- Trust footer: tagline + legal + support. --> <footer class="border-t border-[var(--ds-border)] bg-[var(--ds-surface-muted)]"> <div class="mx-auto w-full max-w-2xl px-4 py-6 sm:px-6"> <p class="dr-display text-sm font-semibold text-[var(--ds-ink)]">Better routines. Better days.</p> <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[var(--ds-ink-muted)]"> <a href="/legal/terms/" class="underline decoration-[var(--ds-border-strong)] underline-offset-2 hover:text-[var(--ds-ink)]">Terms</a><a href="/legal/privacy/" class="underline decoration-[var(--ds-border-strong)] underline-offset-2 hover:text-[var(--ds-ink)]">Privacy</a><a href="/legal/subscription/" class="underline decoration-[var(--ds-border-strong)] underline-offset-2 hover:text-[var(--ds-ink)]">Subscription terms</a> <a href="mailto:support@ritora.shop" class="underline decoration-[var(--ds-border-strong)] underline-offset-2 hover:text-[var(--ds-ink)]">support@ritora.shop</a> </div> <p class="mt-3 text-[11px] leading-relaxed text-[var(--ds-ink-subtle)]"> Ritora · Payments appear as “RITORA”.
+          Prototype surface — brand assets and legal identity are placeholders pending sign-off.
+</p> </div> </footer>  </body></html> <script>
+  const status = document.getElementById('ritora-seed-status')
+
+  // The forced template, or null to follow the session's own assignment.
+  let forcedTemplate = null
+
+  for (const button of document.querySelectorAll('.ritora-tpl')) {
+    button.addEventListener('click', () => {
+      const value = button.getAttribute('data-ritora-template')
+      forcedTemplate = value === 'session' ? null : value
+      for (const other of document.querySelectorAll('.ritora-tpl')) {
+        other.setAttribute('aria-pressed', other === button ? 'true' : 'false')
+      }
+    })
+  }
+
+  function stepUrl(stepId, sessionId, sessionTemplate) {
+    const template = forcedTemplate || sessionTemplate
+    const base = `/upsell/ritora/${encodeURIComponent(stepId)}`
+    const path = template ? `${base}/${encodeURIComponent(template)}/` : `${base}/`
+    return `${path}?session=${encodeURIComponent(sessionId)}`
+  }
+
+  async function seed(scenario) {
+    if (status) status.textContent = 'Seeding a paid order…'
+    try {
+      const res = await fetch('/api/dr/upsell/preview-begin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scenario, brandId: 'ritora' }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        // The seed endpoint is deliberately unavailable on live storefront
+        // hosts, so say which surface this is rather than implying a bug.
+        if (status) {
+          status.textContent =
+            res.status === 404
+              ? 'Preview seeding is disabled on this host — open this page on the preview domain.'
+              : `Could not seed a session (${data && data.error ? data.error : res.status}).`
+        }
+        return
+      }
+      // A scenario can legitimately have NO eligible offer (e.g. no reusable
+      // payment method): the engine completes immediately and the correct
+      // destination is the confirmation, not an offer page.
+      if (data.completed || !data.step) {
+        window.location.assign(`/thank-you/ritora/complete/?session=${encodeURIComponent(data.sessionId)}`)
+        return
+      }
+      window.location.assign(stepUrl(data.step.funnelStepId, data.sessionId, data.presentation))
+    } catch (_e) {
+      if (status) status.textContent = 'Could not reach the preview API. Is the Worker running?'
+    }
+  }
+
+  for (const btn of document.querySelectorAll('[data-ritora-seed]')) {
+    btn.addEventListener('click', () => seed(btn.getAttribute('data-ritora-seed')))
+  }
+
+  // Report whether THIS surface can actually seed and accept.
+  ;(async () => {
+    const el = document.getElementById('ritora-health')
+    if (!el) return
+    try {
+      const res = await fetch('/api/dr/health', { headers: { Accept: 'application/json' } })
+      const c = (await res.json()).capabilities || {}
+      const row = (label, ok, detail) =>
+        `<dd><span style="color:${ok ? 'var(--ds-success)' : 'var(--ds-danger)'}">${ok ? '\u2713' : '\u2717'}</span> ${label}: <strong>${detail}</strong></dd>`
+      el.innerHTML = [
+        row('Seeding (needs the mock provider)', c.payments === 'mock', c.payments || 'unknown'),
+        row('Accepting (needs durable writes)', c.writesDurable === true, c.writesDurable ? 'durable' : 'NOT durable — accepts will fail'),
+        row('Datastore', Boolean(c.durablePersistenceConfigured), c.datastore || 'unknown'),
+        row('Fulfilment', c.fulfilment === 'operator-fulfilment-queue', c.fulfilment || 'unknown'),
+      ].join('')
+    } catch (_e) {
+      el.innerHTML = '<dd>Could not read /api/dr/health on this surface.</dd>'
+    }
+  })()
+
+  // Direct-launch: /upsell/ritora/start/?scenario=<id> seeds immediately, so
+  // every journey is one shareable link rather than a click path.
+  try {
+    const params = new URLSearchParams(window.location.search)
+    const presentation = params.get('presentation')
+    if (presentation) {
+      forcedTemplate = presentation
+      for (const other of document.querySelectorAll('.ritora-tpl')) {
+        other.setAttribute('aria-pressed', other.getAttribute('data-ritora-template') === presentation ? 'true' : 'false')
+      }
+    }
+    const requested = params.get('scenario')
+    if (requested) seed(requested)
+  } catch (_e) {
+    /* no auto-launch without a parseable URL */
+  }
+</script>

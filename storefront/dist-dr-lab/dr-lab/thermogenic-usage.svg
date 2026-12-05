@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" width="600" height="600" role="img" aria-label="Usage graphic showing a stylised hand holding a single amber Ritora gummy with a one-times-a-day callout bubble and three numbered steps, botanical palette">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="28%" r="90%">
+      <stop offset="0%" stop-color="#FBFAF5"/>
+      <stop offset="60%" stop-color="#F1EEE2"/>
+      <stop offset="100%" stop-color="#E4E9DD"/>
+    </radialGradient>
+    <linearGradient id="bubble" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#E29A4C"/>
+      <stop offset="100%" stop-color="#D98A3D"/>
+    </linearGradient>
+    <linearGradient id="hand" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ECDCC1"/>
+      <stop offset="100%" stop-color="#DAC7A2"/>
+    </linearGradient>
+    <radialGradient id="gummy" cx="34%" cy="28%" r="82%">
+      <stop offset="0%" stop-color="#F6C67E"/>
+      <stop offset="52%" stop-color="#D98A3D"/>
+      <stop offset="100%" stop-color="#B5702A"/>
+    </radialGradient>
+    <filter id="soft" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="10"/>
+    </filter>
+  </defs>
+
+  <rect width="600" height="600" fill="url(#bg)"/>
+
+  <!-- callout bubble -->
+  <g>
+    <rect x="230" y="84" width="140" height="60" rx="30" fill="url(#bubble)"/>
+    <polygon points="288,142 312,142 300,166" fill="#D98A3D"/>
+    <text x="300" y="123" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="25" font-weight="700" fill="#ffffff">1&#215;/day</text>
+  </g>
+
+  <!-- hand + gummy -->
+  <ellipse cx="300" cy="470" rx="150" ry="26" fill="#B5702A" opacity="0.16" filter="url(#soft)"/>
+  <g>
+    <rect x="244" y="300" width="22" height="70" rx="11" fill="url(#hand)"/>
+    <rect x="278" y="292" width="22" height="78" rx="11" fill="url(#hand)"/>
+    <rect x="312" y="296" width="22" height="74" rx="11" fill="url(#hand)"/>
+    <rect x="346" y="306" width="22" height="66" rx="11" fill="url(#hand)"/>
+    <path d="M198 392 C 198 356 258 344 300 344 C 342 344 402 356 402 392 C 408 448 352 470 300 470 C 248 470 192 448 198 392 Z" fill="url(#hand)" stroke="#C9B58F" stroke-width="1"/>
+    <path d="M198 392 C 210 380 236 372 236 344 C 236 322 214 320 202 336 C 190 352 190 380 198 392 Z" fill="url(#hand)" stroke="#C9B58F" stroke-width="1"/>
+    <ellipse cx="300" cy="424" rx="70" ry="16" fill="#B79A6C" opacity="0.30"/>
+    <g transform="translate(300,388)">
+      <rect x="-30" y="-26" width="60" height="52" rx="22" fill="url(#gummy)"/>
+      <ellipse cx="-10" cy="-10" rx="12" ry="7" fill="#ffffff" opacity="0.6"/>
+    </g>
+  </g>
+
+  <!-- steps -->
+  <g>
+    <line x1="150" y1="524" x2="450" y2="524" stroke="#C7D6C4" stroke-width="3" stroke-dasharray="2 10" stroke-linecap="round"/>
+    <circle cx="150" cy="524" r="17" fill="#2F6B4D"/>
+    <text x="150" y="530" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="15" font-weight="700" fill="#ffffff">1</text>
+    <text x="150" y="562" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="13" fill="#1A241D">Take</text>
+    <circle cx="300" cy="524" r="17" fill="#2F6B4D"/>
+    <text x="300" y="530" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="15" font-weight="700" fill="#ffffff">2</text>
+    <text x="300" y="562" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="13" fill="#1A241D">Keep visible</text>
+    <circle cx="450" cy="524" r="17" fill="#2F6B4D"/>
+    <text x="450" y="530" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="15" font-weight="700" fill="#ffffff">3</text>
+    <text x="450" y="562" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="13" fill="#1A241D">Stay consistent</text>
+  </g>
+</svg>

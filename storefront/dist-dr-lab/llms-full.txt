@@ -1,0 +1,10 @@
+# Ritora
+
+> Ritora — experimental direct-response wellness gummies storefront.
+This site sells consumer wellness gummies through a direct-response funnel.
+It carries no B2B / manufacturing catalogue.
+
+## Surfaces
+- /offer/<slug>/ — product offer pages
+- /o/<slug>/ — advertorial landing pages
+- /legal/{terms,privacy,refunds,subscriptions}/ — legal surfaces

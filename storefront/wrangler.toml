@@ -1,0 +1,29 @@
+# Ritora storefront STAGING — served by `wrangler dev --local` (workerd) on the VPS.
+# No routes, no custom domains, no KV/D1/R2/service bindings (the dr-lab worker needs none).
+name = "ritora-storefront-staging"
+main = "worker.js"            # pre-bundled by scripts/staging/bundle.sh (datsites repo)
+compatibility_date = "2024-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./dist-dr-lab"
+binding = "ASSETS"
+not_found_handling = "404-page"
+run_worker_first = ["/*"]
+
+[vars]
+ENVIRONMENT = "staging"
+PUBLIC_SITE_ID = "site-direct-response-lab"
+# Non-production marker: enables the preview-safe paths (mock payment fallback is NOT used when Medusa is set).
+DR_PREVIEW = "1"
+# Never list the staging host here: the worker then stamps X-Robots-Tag: noindex, nofollow on everything.
+PRODUCTION_HOSTS = ""
+ALLOWED_ORIGINS = "https://ritora-staging.datops.dev"
+DR_PUBLIC_BASE_URL = "https://ritora-staging.datops.dev"
+QUOTE_RATE_LIMIT_PER_MINUTE = "50"
+# Staging Medusa (public publishable key; the BFF secret + session secrets come from .dev.vars at run time).
+MEDUSA_BACKEND_URL = "https://medusa-staging.datops.dev"
+MEDUSA_PUBLISHABLE_KEY_RITORA = "pk_ce508e0320bc6d5b1ac0e39e38590b12798740626e2cd8058bbd69a54a5edd01"
+MEDUSA_PUBLISHABLE_KEY = "pk_ce508e0320bc6d5b1ac0e39e38590b12798740626e2cd8058bbd69a54a5edd01"
+DR_PORTAL_BACKEND = "medusa"
+# Deliberately absent: Shopify tokens, Meta pixel, Klaviyo ids, Supabase, Stripe live keys.

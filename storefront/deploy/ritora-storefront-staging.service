@@ -1,0 +1,18 @@
+[Unit]
+Description=Ritora storefront staging (wrangler dev --local, 127.0.0.1:8788)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/dat-commerce/storefront
+ExecStart=/opt/dat-commerce/storefront/run.sh
+Restart=always
+RestartSec=5
+Environment=NODE_ENV=production
+Environment=WRANGLER_SEND_METRICS=false
+Environment=CI=1
+
+[Install]
+WantedBy=multi-user.target

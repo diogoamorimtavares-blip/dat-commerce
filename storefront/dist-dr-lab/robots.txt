@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /
+
+Sitemap: https://ritora-staging.datops.dev/sitemap-index.xml
+Sitemap: https://ritora-staging.datops.dev/ai-sitemap.xml
