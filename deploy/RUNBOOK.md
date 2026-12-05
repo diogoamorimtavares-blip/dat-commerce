@@ -17,3 +17,6 @@ Automatic on failed health gate. Manual: `IMAGE_TAG=<old-sha> docker compose -p 
 
 ## Restore
 `pg_restore -U medusa -d medusa --clean --if-exists --no-owner` into the postgres container from a dump (decrypt with `age -d` first when encrypted), then redeploy.
+
+## Production (dc-production)
+Same kit, `production` as the env argument: `DC_PROD_CONFIRM=yes bash deploy/deploy.sh production <ref>`; server on 127.0.0.1:9001 (`DC_HOST_PORT`), own volumes, `env/production.env` + `secrets/production.env`, overlay files `secrets/<name>.production`, admin password `secrets/admin_password.production`. render-env.sh enforces production guardrails (no manual_test, no test keys, no SHOPIFY_*). Full plan: `docs/PRODUCTION_LAUNCH.md`.

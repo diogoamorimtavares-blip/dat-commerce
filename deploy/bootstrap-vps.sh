@@ -31,14 +31,16 @@ systemctl enable --now docker
 systemctl reload docker 2>/dev/null || systemctl restart docker
 
 say "layout (everything runs as root; secrets in $DC/secrets)"
-install -d -m 0755 "$DC" "$DC/state" "$DC/state/staging" "$DC/env" /etc/dat-commerce /var/backups/dat-commerce /var/lib/dat-commerce
-bash "$REPO/deploy/gen-secrets.sh" staging
-f="$DC/env/staging.env"
+install -d -m 0755 "$DC" "$DC/state" "$DC/state/staging" "$DC/state/production" "$DC/env" /etc/dat-commerce /var/backups/dat-commerce /var/lib/dat-commerce
+for E in staging production; do
+bash "$REPO/deploy/gen-secrets.sh" "$E"
+f="$DC/env/$E.env"
 if [ ! -e "$f" ]; then
   # non-secret config only; secrets come from $DC/secrets at deploy time (deploy/render-env.sh)
-  grep -Ev '^(POSTGRES_PASSWORD|REDIS_PASSWORD|DATABASE_URL|REDIS_URL|JWT_SECRET|COOKIE_SECRET|TUNNEL_TOKEN)=' "$REPO/deploy/env/staging.env.example" > "$f"
+  grep -Ev '^(POSTGRES_PASSWORD|REDIS_PASSWORD|DATABASE_URL|REDIS_URL|JWT_SECRET|COOKIE_SECRET|TUNNEL_TOKEN)=' "$REPO/deploy/env/$E.env.example" > "$f"
   chmod 0600 "$f"; echo "created $f"
 fi
+done
 [ -e /etc/dat-commerce/ops.env ] || { cat > /etc/dat-commerce/ops.env <<'ENV'
 # Optional: R2 / Telegram / heartbeats. Leave empty to skip. Local pg_dump backups work without any of it.
 R2_ACCOUNT_ID=
@@ -90,6 +92,7 @@ say "systemd units"
 for u in "$REPO"/deploy/systemd/*; do sed -e "s#/opt/dat-commerce/repo#$REPO#g" -e 's/^User=datcommerce/User=root/' "$u" > "/etc/systemd/system/$(basename "$u")"; done
 systemctl daemon-reload
 systemctl enable --now dat-commerce-health.timer
-echo "Backup timer:"
-echo "  systemctl enable --now dat-commerce-backup@staging.timer   (local dump works without R2/age)"
+echo "Backup timers (local dump works without R2/age):"
+echo "  systemctl enable --now dat-commerce-backup@staging.timer"
+echo "  systemctl enable --now dat-commerce-backup@production.timer"
 say "done. Next: $REPO/deploy/deploy.sh staging <sha>"
