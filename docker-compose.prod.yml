@@ -1,0 +1,115 @@
+# One stack per environment. Use via deploy/deploy.sh or:
+#   docker compose -p dc-staging --env-file /opt/dat-commerce/env/staging.env -f docker-compose.prod.yml up -d
+# Nothing is published to the host; ingress is the cloudflared sidecar (profile "tunnel").
+# docker-compose.local.yml adds localhost port mappings for local proof only.
+name: dc-${DC_ENV:-staging}
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "5" }
+
+x-app: &app
+  image: dat-commerce:${IMAGE_TAG:-latest}
+  restart: unless-stopped
+  logging: *logging
+  env_file: ${DC_ENV_FILE:-/opt/dat-commerce/env/staging.env}
+  networks: [internal]
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *logging
+    shm_size: 256mb
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-medusa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-medusa}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-1GB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-3GB}
+      - -c
+      - work_mem=${PG_WORK_MEM:-16MB}
+      - -c
+      - maintenance_work_mem=${PG_MAINT_WORK_MEM:-256MB}
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:-100}
+      - -c
+      - wal_compression=on
+      - -c
+      - checkpoint_timeout=15min
+      - -c
+      - max_wal_size=2GB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - log_min_duration_statement=500
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-medusa} -d ${POSTGRES_DB:-medusa}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy: { resources: { limits: { memory: "${PG_MEM_LIMIT:-2g}" } } }
+    networks: [internal]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: *logging
+    command: >
+      redis-server --appendonly yes --appendfsync everysec --maxmemory ${REDIS_MAXMEMORY:-256mb}
+      --maxmemory-policy noeviction --requirepass ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    environment: { REDIS_PASSWORD: "${REDIS_PASSWORD}" }
+    deploy: { resources: { limits: { memory: "${REDIS_MEM_LIMIT:-384m}" } } }
+    networks: [internal]
+
+  # One-off: docker compose run --rm migrate   (deploy.sh does this before swapping server/worker)
+  migrate:
+    <<: *app
+    profiles: ["tools"]
+    restart: "no"
+    command: ["npx", "medusa", "db:migrate"]
+    environment: { MEDUSA_WORKER_MODE: shared, DISABLE_MEDUSA_ADMIN: "true" }
+
+  server:
+    <<: *app
+    environment: { MEDUSA_WORKER_MODE: server, DISABLE_MEDUSA_ADMIN: "false" }
+    volumes: [uploads:/app/.medusa/server/static]
+    deploy: { resources: { limits: { memory: "${SERVER_MEM_LIMIT:-1536m}" } } }
+
+  worker:
+    <<: *app
+    environment: { MEDUSA_WORKER_MODE: worker, DISABLE_MEDUSA_ADMIN: "true" }
+    healthcheck: { disable: true }
+    deploy: { resources: { limits: { memory: "${WORKER_MEM_LIMIT:-1g}" } } }
+
+  cloudflared:
+    image: cloudflare/cloudflared:2025.11.1
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    logging: *logging
+    command: tunnel --no-autoupdate run
+    environment: { TUNNEL_TOKEN: "${TUNNEL_TOKEN:?set TUNNEL_TOKEN}" }
+    depends_on: [server]
+    networks: [internal]
+
+networks:
+  internal: {}
+
+volumes:
+  pgdata:
+  redisdata:
+  uploads:
