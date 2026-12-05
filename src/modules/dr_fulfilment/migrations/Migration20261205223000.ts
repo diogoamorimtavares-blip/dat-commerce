@@ -1,6 +1,6 @@
 import { Migration } from "@medusajs/framework/mikro-orm/migrations";
 
-export class Migration20261205200000 extends Migration {
+export class Migration20261205223000 extends Migration {
 
   override async up(): Promise<void> {
     this.addSql(`create table if not exists "dr_fulfilment_outbox" ("id" text not null, "external_id" text not null, "order_id" text not null, "brand" text not null, "target" text not null, "status" text check ("status" in ('pending', 'held', 'sent', 'dead')) not null default 'pending', "attempts" integer not null default 0, "next_attempt_at" timestamptz not null, "last_error" text null, "payload" jsonb not null, "response" jsonb null, "sent_at" timestamptz null, "created_at" timestamptz not null default now(), "updated_at" timestamptz not null default now(), "deleted_at" timestamptz null, constraint "dr_fulfilment_outbox_pkey" primary key ("id"));`);

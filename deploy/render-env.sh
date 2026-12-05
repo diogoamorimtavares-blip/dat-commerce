@@ -3,7 +3,7 @@
 #   1. env/<env>.env             non-secret config (URLs, CORS, sizing)
 #   2. secrets/<env>.env         KEY=value per line (the primary secrets file; never modified here)
 #   3. secrets/<name> files      optional overlay, one value per file (stripe_secret_key, ...)
-# Empty values are dropped. Without Stripe/PayPal/etc. the app falls back to manual_test + dry_run bridges.
+# Empty values are dropped. Without Stripe/PayPal/etc. the app falls back to manual_test; FULFILMENT_TARGET=none holds paid orders in the outbox.
 set -euo pipefail
 ENVN="${1:?env}"; DC_ROOT="${DC_ROOT:-/opt/dat-commerce}"; SD="${DC_SECRETS_DIR:-$DC_ROOT/secrets}"
 BASE="$DC_ROOT/env/$ENVN.env"; OUT="$DC_ROOT/state/$ENVN/runtime.env"

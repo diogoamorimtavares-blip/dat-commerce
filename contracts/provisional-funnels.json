@@ -1,0 +1,17 @@
+{
+  "_note": "Seed only (loaded if the funnel has no stored version). After seeding, edit via /admin/dr/funnels — each edit is a new version.",
+  "funnels": [
+    {
+      "funnel_id": "ritora-main",
+      "version": 1,
+      "status": "provisional",
+      "brand": "ritora",
+      "offer_ids": ["ritora-relax", "ritora-metabolism", "ritora-routine"],
+      "default_offer_id": "ritora-relax",
+      "checkout_variant": "standard@1",
+      "order_bump_offer_ids": [],
+      "post_purchase_offer_ids": [],
+      "payment": { "provider_order": ["stripe", "airwallex", "paypal"] }
+    }
+  ]
+}

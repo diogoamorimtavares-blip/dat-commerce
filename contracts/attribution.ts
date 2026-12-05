@@ -22,6 +22,9 @@ export interface AttributionRecord {
   ad_id?: string; adset_id?: string; campaign_id?: string
   market: 'es' | 'fr'
   device: 'mobile' | 'desktop' | 'tablet'
+  /** Passed by the BFF from the request (CF-Connecting-IP / User-Agent) for Meta CAPI user_data. Never shown to the client. */
+  client_ip_address?: string
+  client_user_agent?: string
 }
 
 /** Four-arm test sequence (owner research §13); persistent per visitor. */

@@ -30,6 +30,8 @@ const DrSubscription = model.define('dr_subscription', {
   marketing_consent: model.boolean().default(false),
   consent: model.json().nullable(),        // subscription consent evidence
   seller_entity: model.text().nullable(),
+  test: model.boolean().default(false),            // isolated test-order mode (manual_test); renewals stay test
+  controlled_test: model.boolean().default(false), // real payment under DR_TEST_TOKEN; excluded from fulfilment/analytics
   multi_user: model.boolean().default(false),
   first_failed_at: model.dateTime().nullable(),
   renewal_index: model.number().default(0), // renewals completed

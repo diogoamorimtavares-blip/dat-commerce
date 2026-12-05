@@ -40,7 +40,7 @@ export async function createSubscriptionFromOrder(container: any, p: { order: an
     payment_provider: p.dr.payment_provider, payment_method_ref: vault.ref, provider_customer_ref: vault.customer ?? null,
     shipping_address: pickAddress(a), origin_order_id: p.order.id,
     attribution_id: p.dr.attribution?.attribution_id ?? null, attribution: p.dr.attribution ?? null, experiment: p.dr.experiment ?? null,
-    seller_entity: sellerEntity(p.dr.payment_provider), marketing_consent: !!p.dr.marketing_consent, consent: p.dr.subscription_consent ?? null,
+    seller_entity: p.dr.seller_entity ?? sellerEntity(p.dr.payment_provider), test: !!p.dr.test, controlled_test: !!p.dr.controlled_test, marketing_consent: !!p.dr.marketing_consent, consent: p.dr.subscription_consent ?? null,
   })
 }
 
@@ -117,8 +117,11 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
     }
     case 'resume': {
       if (sub.status !== 'paused') throw new DrError('not_paused', 'subscription is not paused', 409)
-      const out = await upd({ status: 'active', paused_until: null, next_charge_at: now })
-      await ev('Subscription Resumed'); return { subscription: out }
+      // Manual resume before the pause ends: charge tomorrow (never immediately). An auto-end instead charges on paused_until,
+      // after the Renewal Upcoming reminder (runRenewals).
+      const next = addDays(now, 1)
+      const out = await upd({ status: 'active', paused_until: null, next_charge_at: next })
+      await ev('Subscription Resumed', { next_charge_at: next.toISOString() }); return { subscription: out }
     }
     case 'reschedule': {
       active()
@@ -175,7 +178,8 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
     case 'accept_save_offer': {
       active()
       const offers = saveOffersFor(sub, undefined)
-      const o = offers.find(x => x.save_offer_id === cmd.save_offer_id)
+      const sid = cmd.save_offer_id === 'swap' ? 'save-swap' : cmd.save_offer_id // legacy id
+      const o = offers.find(x => x.save_offer_id === sid)
       if (!o) throw new DrError('save_offer_invalid', 'save offer not available', 404)
       let out
       if (o.kind === 'skip') out = await upd({ next_charge_at: addDays(new Date(sub.next_charge_at ?? now), sub.cadence_days), skipped_next: true })
@@ -183,6 +187,10 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
       else if (o.kind === 'delay_30') out = await upd({ next_charge_at: addDays(new Date(sub.next_charge_at ?? now), 30) })
       else if (o.kind === 'discount_next') out = await upd({ next_discount_percent: o.discount_percent })
       else if (o.kind === 'slower_cadence') out = await upd({ cadence_days: sub.cadence_days + 30, next_charge_at: addDays(new Date(sub.next_charge_at ?? now), 30) })
+      else if (o.save_offer_id === 'save-swap') {
+        if (!cmd.items?.length) throw new DrError('items_required', 'save-swap needs the replacement items', 422)
+        out = (await applyCommand(container, sub, { type: 'swap', items: cmd.items }, now)).subscription
+      }
       else if (o.save_offer_id === 'save-qty-1') {
         // 1 pouch / month of the first product: resolved through the swap command so price/offer/tier come from a real published bundle.
         const first = sub.items?.[0]
@@ -204,11 +212,11 @@ export function saveOffersFor(sub: any, reason?: CancelReason): SaveOffer[] {
     { save_offer_id: 'slower', kind: 'slower_cadence' },
     { save_offer_id: 'discount_next', kind: 'discount_next', discount_percent: SAVE_DISCOUNT_PERCENT() },
     { save_offer_id: 'save-qty-1', kind: 'swap_product' }, // drop to 1 pouch / month (ids aligned with datsites portal/sub-adapter.ts)
-    { save_offer_id: 'swap', kind: 'swap_product' },
+    { save_offer_id: 'save-swap', kind: 'swap_product' }, // taste_or_format: customer picks the replacement via items (same id as datsites portal/sub-adapter.ts)
   ]
   const byReason: Record<string, string[]> = {
     too_much_product: ['save-qty-1', 'skip', 'delay30', 'slower'], too_expensive: ['discount_next', 'slower', 'pause30'],
-    no_results: ['swap', 'pause30'], taste_or_format: ['swap', 'skip'], side_effect: ['pause30'], moving_or_travel: ['pause30', 'delay30'], other: ['skip', 'pause30'],
+    no_results: ['save-swap', 'pause30'], taste_or_format: ['save-swap', 'skip'], side_effect: ['pause30'], moving_or_travel: ['pause30', 'delay30'], other: ['skip', 'pause30'],
   }
   if (!reason) return all
   return (byReason[reason] ?? byReason.other).map(id => all.find(o => o.save_offer_id === id)!).filter(Boolean) // reason order = presentation order
@@ -217,7 +225,7 @@ export function saveOffersFor(sub: any, reason?: CancelReason): SaveOffer[] {
 async function lifecycle(container: any, sub: any, name: any, extra: object = {}) {
   return emitLifecycle(container, {
     name, market: sub.market, locale: sub.locale, customer: { id: sub.customer_id, email: sub.email, marketing_consent: !!sub.marketing_consent },
-    subscription_id: sub.id, order_id: sub.origin_order_id, attribution_id: sub.attribution_id ?? undefined, currency: 'EUR', ...extra,
+    subscription_id: sub.id, order_id: sub.origin_order_id, attribution_id: sub.attribution_id ?? undefined, currency: 'EUR', ...(sub.test ? { test: true } : {}), ...(sub.controlled_test ? { controlled_test: true } : {}), ...extra,
     event_id: `${sub.id}:${name}:${randomUUID()}`,
   } as any)
 }
@@ -234,9 +242,9 @@ export async function runRenewals(container: any, now = new Date()): Promise<Ren
     if (!sub.next_charge_at) continue
     const due = new Date(sub.next_charge_at)
     // reminder
-    if (sub.status === 'active' && due > now && due <= addDays(now, RENEWAL_REMINDER_DAYS_BEFORE) && (!sub.last_reminder_for || +new Date(sub.last_reminder_for) !== +due)) {
+    if ((sub.status === 'active' || sub.status === 'paused') && due > now && due <= addDays(now, RENEWAL_REMINDER_DAYS_BEFORE) && (!sub.last_reminder_for || +new Date(sub.last_reminder_for) !== +due)) {
       await s.updateDrSubscriptions({ id: sub.id, last_reminder_for: due })
-      await lifecycle(container, sub, 'Renewal Upcoming', { value_minor: sub.renewal_price_minor + sub.shipping_minor, renewal_index: sub.renewal_index + 1 }); report.reminded.push(sub.id)
+      await lifecycle(container, sub, 'Renewal Upcoming', { value_minor: sub.renewal_price_minor + sub.shipping_minor, renewal_index: sub.renewal_index + 1, next_charge_at: due.toISOString() }); report.reminded.push(sub.id)
     }
     if (due > now) continue
     if (sub.status === 'paused' && sub.paused_until && new Date(sub.paused_until) > now) continue
@@ -303,9 +311,10 @@ export async function createRenewalOrder(container: any, sub: any, idx: number, 
     brand: DEFAULT_BRAND, display_id: brandDisplayId(order.display_id), is_renewal: true, renewal_index: idx, subscription_id: sub.id, finalized: true,
     offer: { offer_id: sub.offer_id, version: sub.offer_version, tier_id: sub.tier_id, purchase: 'subscription' }, market: sub.market, locale: sub.locale,
     attribution_id: sub.attribution_id, attribution: sub.attribution, experiment: sub.experiment, payment_provider: sub.payment_provider, seller_entity: sub.seller_entity ?? sellerEntity(sub.payment_provider), payment_reference: reference,
-    total_minor: total, tax_included_minor: vatIncluded(total, vatRate(sub.market)), paid_at: now.toISOString(), ...metaExtra,
+    total_minor: total, tax_included_minor: vatIncluded(total, vatRate(sub.market)), paid_at: now.toISOString(), ...(sub.test ? { test: true } : {}), ...(sub.controlled_test ? { controlled_test: true } : {}), ...metaExtra,
   }
-  await container.resolve(Modules.ORDER).updateOrders(order.id, { metadata: { dr: meta } })
+  // flags also top-level on the order (cheap purge/list + fulfilment guard); renewals of test subscriptions stay test
+  await container.resolve(Modules.ORDER).updateOrders(order.id, { metadata: { ...(sub.test ? { test: true } : {}), ...(sub.controlled_test ? { controlled_test: true } : {}), dr: meta } })
   return { ...order, metadata: { dr: meta } }
 }
 
