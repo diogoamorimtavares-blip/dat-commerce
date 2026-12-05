@@ -302,23 +302,28 @@ medusaIntegrationTestRunner({
         // without the token manual_test is never offered or accepted
         expect((await api.get('/store/dr/checkout/providers', hdr())).data.providers.map((x: any) => x.id)).not.toContain('manual_test')
         const live = await api.post('/store/dr/checkout/sessions', body(), hdr())
-        expect(live.data.purchase_event_id).toMatch(/^[0-9a-f-]{36}$/); expect(live.data.subscribe_event_id).toBe(`${live.data.purchase_event_id}:subscribe`)
+        expect(live.data.purchase_event_id).toMatch(/^[0-9a-f-]{36}$/); expect(live.data.subscribe_event_id).toBeUndefined()
         await api.patch(`/store/dr/checkout/sessions/${live.data.session_id}`, { email: 'live@example.com', shipping_address: addr }, hdr())
         await expect(api.post(`/store/dr/checkout/sessions/${live.data.session_id}/payment`, { provider: 'manual_test', idempotency_key: 'x', subscription_consent: consent }, hdr())).rejects.toMatchObject({ response: { status: 403, data: { code: 'provider_unavailable' } } })
         // wrong token is a hard 403, never a silent live session
         await expect(api.post('/store/dr/checkout/sessions', body(), { headers: { 'x-publishable-api-key': pk, 'x-dr-test-token': 'nope' } })).rejects.toMatchObject({ response: { status: 403, data: { code: 'invalid_test_token' } } })
         // valid token: manual_test is offered and works in production
         expect((await api.get('/store/dr/checkout/providers', T)).data.providers.map((x: any) => x.id)).toContain('manual_test')
-        const s = await api.post('/store/dr/checkout/sessions', body(), T); const id = s.data.session_id
+        const s = await api.post('/store/dr/checkout/sessions', body(), { headers: { ...T.headers, 'x-client-ip': '198.51.100.7', 'x-client-ua': 'Mozilla/5.0 TestUA', 'x-client-url': 'https://ritora.shop/checkout?x=1' } }); const id = s.data.session_id
         await api.patch(`/store/dr/checkout/sessions/${id}`, { email: 'tester@example.com', marketing_consent: true, shipping_address: addr }, hdr())
         await api.post(`/store/dr/checkout/sessions/${id}/payment`, { provider: 'manual_test', idempotency_key: 'p', subscription_consent: consent }, hdr())
         const done = await api.post(`/store/dr/checkout/sessions/${id}/complete`, { idempotency_key: 'c' }, hdr())
-        expect(done.data).toMatchObject({ status: 'completed', test: true, purchase_event_id: s.data.purchase_event_id, subscribe_event_id: s.data.subscribe_event_id })
+        expect(done.data).toMatchObject({ status: 'completed', test: true, purchase_event_id: `purchase:${done.data.order_id}`, subscribe_event_id: `subscribe:${done.data.order_id}` })
         const o = (await c.resolve('order').listOrders({ id: done.data.order_id }))[0]
         expect(o.metadata.test).toBe(true); expect(o.metadata.dr.test).toBe(true); expect(isFulfilmentExcluded(o)).toBe(true)
         const sb = await sub(done.data.subscription_id); expect(sb.test).toBe(true)
         const evs = await until(() => (c.resolve('dr_event') as any).listDrEventLogs({ order_id: done.data.order_id }), l => l.some((e: any) => e.name === 'Order Placed'))
         expect(evs.every((e: any) => e.payload.test === true)).toBe(true)
+        const op = evs.find((e: any) => e.name === 'Order Placed').payload
+        expect(op.event_id).toBe(`purchase:${done.data.order_id}`); expect(op.event_source_url).toBe('https://ritora.shop/checkout?x=1')
+        expect(op.attribution).toMatchObject({ client_ip_address: '198.51.100.7', client_user_agent: 'Mozilla/5.0 TestUA' }); expect(op.customer).toMatchObject({ last_name: 'Prueba', postal_code: '28001', city: 'Madrid', country_code: 'es' })
+        const ss = await until(() => (c.resolve('dr_event') as any).listDrEventLogs({ order_id: done.data.order_id, name: 'Subscription Started' }), l => l.length > 0)
+        expect(ss[0].payload.event_id).toBe(`subscribe:${done.data.order_id}`)
         // test=true session cannot take a real provider
         const s2 = await api.post('/store/dr/checkout/sessions', body(), T); await api.patch(`/store/dr/checkout/sessions/${s2.data.session_id}`, { email: 't2@example.com', shipping_address: addr }, hdr())
         await expect(api.post(`/store/dr/checkout/sessions/${s2.data.session_id}/payment`, { provider: 'stripe', idempotency_key: 'p', subscription_consent: consent }, hdr())).rejects.toMatchObject({ response: { data: { code: 'test_mode_requires_manual_test' } } })

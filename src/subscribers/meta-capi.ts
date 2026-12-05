@@ -7,16 +7,22 @@ import { LIFECYCLE_EVENT } from '../lib/events'
 // Renewals are NOT Purchase: custom RenewalPurchase, so ad optimisation never counts them as acquisition conversions.
 const MAP: Record<string, string> = { 'Order Placed': 'Purchase', 'Checkout Started': 'InitiateCheckout', 'Subscription Started': 'Subscribe', 'Renewal Succeeded': 'RenewalPurchase' }
 const digits = (v: string) => v.replace(/[^0-9]/g, '')
+const norm = (v?: string) => (v ?? '').trim().toLowerCase()
+const normAlnum = (v?: string) => norm(v).replace(/[^\p{L}\p{N}]/gu, '') // zp/ct: lowercase, no spaces/punctuation
+const hashed = (v: string, f: (x?: string) => string = norm) => (f(v) ? [sha(f(v))] : undefined)
 const sha = (v: string) => createHash('sha256').update(v.trim().toLowerCase()).digest('hex')
 
 export function buildCapiPayload(e: LifecycleEvent, attribution?: any) {
   const t = attribution?.last_touch ?? {}
   return {
     event_name: MAP[e.name], event_time: Math.floor(new Date(e.occurred_at).getTime() / 1000), event_id: e.event_id, action_source: 'website',
-    event_source_url: t.landing_path ? `https://ritora.shop${t.landing_path}` : undefined,
+    event_source_url: e.event_source_url ?? process.env.DR_CHECKOUT_URL ?? 'https://ritora.shop/checkout', // the checkout URL, not the landing path
     user_data: {
       em: e.customer.email ? [sha(e.customer.email)] : undefined,
       ph: e.customer.phone && digits(e.customer.phone) ? [sha(digits(e.customer.phone))] : undefined, // E.164 digits, hashed
+      fn: e.customer.first_name ? hashed(e.customer.first_name) : undefined, ln: e.customer.last_name ? hashed(e.customer.last_name) : undefined,
+      zp: e.customer.postal_code ? hashed(e.customer.postal_code, normAlnum) : undefined, ct: e.customer.city ? hashed(e.customer.city, normAlnum) : undefined,
+      country: e.customer.country_code ? hashed(e.customer.country_code) : undefined,
       fbc: t.fbc, fbp: t.fbp, external_id: e.customer.id ? [sha(e.customer.id)] : undefined,
       client_ip_address: attribution?.client_ip_address, client_user_agent: attribution?.client_user_agent, // NOT hashed (Meta requirement)
     },
