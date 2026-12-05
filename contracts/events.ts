@@ -2,6 +2,7 @@
  * Lifecycle events — emitted by Medusa (owner: Commerce) on its event bus,
  * fanned out by subscribers to: Klaviyo (owner: Retention), Meta CAPI +
  * warehouse (owner: Growth/analytics inside Commerce repo `src/subscribers/analytics`).
+ * Bus event name: `dr.lifecycle` with data = LifecycleEvent (one name; subscribers switch on data.name).
  * `event_id` is stable and shared with the browser pixel for dedup.
  */
 export type LifecycleEventName =
