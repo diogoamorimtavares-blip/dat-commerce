@@ -1,8 +1,13 @@
-/** Seller (merchant-of-record) entity per payment provider, for reconciliation. Values: uk | hk (or any label set in env). */
+/** Seller (merchant-of-record) entity per payment provider, for reconciliation. Values: uk | hk. */
 export type ProviderId = 'stripe' | 'paypal' | 'airwallex' | 'manual_test'
 export function sellerEntity(provider: string): string | null {
-  const v = process.env[`DR_PAYMENT_ENTITY_${provider.toUpperCase()}`]
-  return v ? v.trim().toLowerCase() : null
+  const v = process.env[`DR_PAYMENT_ENTITY_${provider.toUpperCase()}`]?.trim().toLowerCase()
+  return v === 'uk' || v === 'hk' ? v : null // anything else is a config error: ignored rather than stamped on money records
+}
+/** Checkout success redirect: DR_CHECKOUT_SUCCESS_URL with the checkout session token appended (?session_token=<id>). */
+export function successUrl(sessionToken: string): string {
+  const base = process.env.DR_CHECKOUT_SUCCESS_URL || 'https://ritora.shop/checkout/success'
+  return `${base}${base.includes('?') ? '&' : '?'}session_token=${encodeURIComponent(sessionToken)}`
 }
 export function airwallexEnabled() { return !!(process.env.AIRWALLEX_CLIENT_ID && process.env.AIRWALLEX_API_KEY) }
 export function enabledProviders(): { id: ProviderId; seller_entity: string | null }[] {
