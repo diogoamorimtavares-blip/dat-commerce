@@ -160,6 +160,12 @@ medusaIntegrationTestRunner({
       expect(so.data.save_offers[0]).toEqual({ save_offer_id: 'save-qty-1', kind: 'swap_product' })
       const acc = await cmd({ type: 'accept_save_offer', save_offer_id: 'save-qty-1' }, 'q1')
       expect(acc.data.subscription.items).toEqual([{ sku: 'RIT-RELAX-POUCH-30', qty: 1 }]); expect(acc.data.subscription.renewal_price_minor).toBe(3799)
+      const r2 = await buy({ purchase: 'subscription', tier: '1x' }); const id2 = r2.complete.subscription_id
+      const cmd2 = (body: any, key: string) => api.post(`/store/dr/subscriptions/${id2}/commands`, body, bff(r2.email, { 'idempotency-key': key }))
+      expect((await api.get(`/store/dr/subscriptions/${id2}/save-offers?reason=taste_or_format`, bff(r2.email))).data.save_offers[0]).toEqual({ save_offer_id: 'save-swap', kind: 'swap_product' })
+      await expect(cmd2({ type: 'accept_save_offer', save_offer_id: 'save-swap' }, 's0')).rejects.toMatchObject({ response: { data: { code: 'items_required' } } })
+      const sw = await cmd2({ type: 'accept_save_offer', save_offer_id: 'save-swap', items: [{ sku: 'RIT-METAB-POUCH-30', qty: 1 }] }, 's1')
+      expect(sw.data.subscription.items).toEqual([{ sku: 'RIT-METAB-POUCH-30', qty: 1 }])
       for (const days of [7, 29]) await expect(cmd({ type: 'change_cadence', cadence_days: days }, `c${days}`)).rejects.toMatchObject({ response: { data: { code: 'cadence_below_supply' } } })
       expect((await cmd({ type: 'change_cadence', cadence_days: 30 }, 'c30')).data.subscription.cadence_days).toBe(30)
     })

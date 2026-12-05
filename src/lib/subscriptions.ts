@@ -178,7 +178,8 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
     case 'accept_save_offer': {
       active()
       const offers = saveOffersFor(sub, undefined)
-      const o = offers.find(x => x.save_offer_id === cmd.save_offer_id)
+      const sid = cmd.save_offer_id === 'swap' ? 'save-swap' : cmd.save_offer_id // legacy id
+      const o = offers.find(x => x.save_offer_id === sid)
       if (!o) throw new DrError('save_offer_invalid', 'save offer not available', 404)
       let out
       if (o.kind === 'skip') out = await upd({ next_charge_at: addDays(new Date(sub.next_charge_at ?? now), sub.cadence_days), skipped_next: true })
@@ -186,6 +187,10 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
       else if (o.kind === 'delay_30') out = await upd({ next_charge_at: addDays(new Date(sub.next_charge_at ?? now), 30) })
       else if (o.kind === 'discount_next') out = await upd({ next_discount_percent: o.discount_percent })
       else if (o.kind === 'slower_cadence') out = await upd({ cadence_days: sub.cadence_days + 30, next_charge_at: addDays(new Date(sub.next_charge_at ?? now), 30) })
+      else if (o.save_offer_id === 'save-swap') {
+        if (!cmd.items?.length) throw new DrError('items_required', 'save-swap needs the replacement items', 422)
+        out = (await applyCommand(container, sub, { type: 'swap', items: cmd.items }, now)).subscription
+      }
       else if (o.save_offer_id === 'save-qty-1') {
         // 1 pouch / month of the first product: resolved through the swap command so price/offer/tier come from a real published bundle.
         const first = sub.items?.[0]
@@ -207,11 +212,11 @@ export function saveOffersFor(sub: any, reason?: CancelReason): SaveOffer[] {
     { save_offer_id: 'slower', kind: 'slower_cadence' },
     { save_offer_id: 'discount_next', kind: 'discount_next', discount_percent: SAVE_DISCOUNT_PERCENT() },
     { save_offer_id: 'save-qty-1', kind: 'swap_product' }, // drop to 1 pouch / month (ids aligned with datsites portal/sub-adapter.ts)
-    { save_offer_id: 'swap', kind: 'swap_product' },
+    { save_offer_id: 'save-swap', kind: 'swap_product' }, // taste_or_format: customer picks the replacement via items (same id as datsites portal/sub-adapter.ts)
   ]
   const byReason: Record<string, string[]> = {
     too_much_product: ['save-qty-1', 'skip', 'delay30', 'slower'], too_expensive: ['discount_next', 'slower', 'pause30'],
-    no_results: ['swap', 'pause30'], taste_or_format: ['swap', 'skip'], side_effect: ['pause30'], moving_or_travel: ['pause30', 'delay30'], other: ['skip', 'pause30'],
+    no_results: ['save-swap', 'pause30'], taste_or_format: ['save-swap', 'skip'], side_effect: ['pause30'], moving_or_travel: ['pause30', 'delay30'], other: ['skip', 'pause30'],
   }
   if (!reason) return all
   return (byReason[reason] ?? byReason.other).map(id => all.find(o => o.save_offer_id === id)!).filter(Boolean) // reason order = presentation order
