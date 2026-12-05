@@ -1,17 +1,71 @@
 {
-  "_note": "Seed only (loaded if the funnel has no stored version). After seeding, edit via /admin/dr/funnels — each edit is a new version.",
+  "_note": "Seed only (loaded if the funnel has no stored version). After seeding, edit via /admin/dr/funnels \u2014 each edit is a new version. Three checkout types, all on the same backend: ritora-main (clean, standard@1), ritora-express (aggressive one-page, mobile_dr@1), ritora-funnel (Funnelish-style one-page order form with pack cards, bump above pay, then one-click upsell / downsell via post_purchase_offer_ids order, funnel@1).",
   "funnels": [
     {
       "funnel_id": "ritora-main",
       "version": 1,
       "status": "provisional",
       "brand": "ritora",
-      "offer_ids": ["ritora-relax", "ritora-metabolism", "ritora-routine"],
+      "offer_ids": [
+        "ritora-relax",
+        "ritora-metabolism",
+        "ritora-routine"
+      ],
       "default_offer_id": "ritora-relax",
       "checkout_variant": "standard@1",
       "order_bump_offer_ids": [],
       "post_purchase_offer_ids": [],
-      "payment": { "provider_order": ["stripe", "airwallex", "paypal"] }
+      "payment": {
+        "provider_order": [
+          "stripe",
+          "airwallex",
+          "paypal"
+        ]
+      }
+    },
+    {
+      "funnel_id": "ritora-express",
+      "version": 1,
+      "status": "provisional",
+      "brand": "ritora",
+      "offer_ids": [
+        "ritora-relax",
+        "ritora-metabolism",
+        "ritora-routine"
+      ],
+      "default_offer_id": "ritora-relax",
+      "checkout_variant": "mobile_dr@1",
+      "order_bump_offer_ids": [],
+      "post_purchase_offer_ids": [],
+      "payment": {
+        "provider_order": [
+          "stripe",
+          "airwallex",
+          "paypal"
+        ]
+      }
+    },
+    {
+      "funnel_id": "ritora-funnel",
+      "version": 1,
+      "status": "provisional",
+      "brand": "ritora",
+      "offer_ids": [
+        "ritora-relax",
+        "ritora-metabolism",
+        "ritora-routine"
+      ],
+      "default_offer_id": "ritora-relax",
+      "checkout_variant": "funnel@1",
+      "order_bump_offer_ids": [],
+      "post_purchase_offer_ids": [],
+      "payment": {
+        "provider_order": [
+          "stripe",
+          "airwallex",
+          "paypal"
+        ]
+      }
     }
   ]
 }
