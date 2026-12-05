@@ -7,7 +7,7 @@ import {
 } from '@medusajs/medusa/core-flows'
 import type { OfferVersion } from '../../contracts/offer'
 import type {
-  Address, CompleteResponse, CreateSessionRequest, CreateSessionResponse, InitPaymentRequest, InitPaymentResponse, Quote, QuoteLine, UpdateSessionRequest,
+  Address, CompleteResponse, CreateSessionRequest, CreateSessionResponse, InitPaymentRequest, InitPaymentResponse, Quote, QuoteLine, UpdateSessionRequest, UpdateSessionResponse,
 } from '../../contracts/store-api'
 import { DEFAULT_BRAND, brandDisplayId, vatRate } from './brand'
 import { DrError, addDays, allocateLines, pickOfferVersion, resolveTerms, vatIncluded, findTier } from './offers'
@@ -19,6 +19,8 @@ import { ensureTaxInclusivePrices } from './seed-ritora'
 import { flagsOf, manualTestAllowed, resolveTestMode, type TestKind } from './test-mode'
 import { paymentRefsFromSessionData, orderPayment, recordOrderCharge } from './payments/record'
 import { stripeClient } from './payments/gateway'
+import { PROMO_CART_FIELDS, applyPromoCode, cartPromotions } from './checkout-promotions'
+import { PromoError, normalizePromoInput, renewalCharge, type RenewalPromotion } from './promotions'
 
 const PROVIDER_IDS: Record<string, string> = { stripe: 'pp_stripe_stripe', paypal: 'pp_paypal_paypal', airwallex: 'pp_airwallex_airwallex', manual_test: 'pp_system_default' }
 
@@ -33,6 +35,8 @@ export interface DrCartMeta {
   client_ip?: string; client_ua?: string; checkout_url?: string
   test?: boolean; controlled_test?: boolean
   order_id?: string; complete_key?: string
+  /** The customer-entered discount code applied to this cart (stored spelling); Medusa holds the adjustments. */
+  promo_code?: string | null
   checkout_started_identified?: boolean
 }
 
@@ -92,11 +96,14 @@ export async function buildQuote(container: any, cartId: string): Promise<Quote>
   for (const it of cart.items ?? []) titles[it.variant_sku ?? it.metadata?.sku] = it.product_title ?? it.title
   const qlines: QuoteLine[] = lines.map(l => ({ sku: l.sku, title: titles[l.sku] ?? l.sku, qty: l.qty, unit_minor: l.unit_minor, total_minor: l.qty * l.unit_minor, is_gift: false }))
   const subtotal = qlines.reduce((n, l) => n + l.total_minor, 0)
-  const total = subtotal + shipping_minor
+  const promos = await cartPromotions(container, cart)
+  const total = Math.max(0, subtotal + shipping_minor - promos.discount_minor)
   let next_payment: Quote['next_payment'] = null
   if (terms.renewal) {
+    const rc = renewalCharge({ renewal_price_minor: terms.renewal.price_minor, shipping_minor: terms.renewal.shipping_minor, items: terms.renewal.items, renewal_promotions: renewalPromotionsOf(promos.applied) }, 1)
     next_payment = {
-      amount_minor: terms.renewal.price_minor + terms.renewal.shipping_minor,
+      amount_minor: rc.amount_minor,
+      ...(rc.promo_minor ? { discount_minor: rc.promo_minor } : {}),
       date: addDays(new Date(cart.created_at ?? Date.now()), terms.renewal.cadence_days).toISOString().slice(0, 10),
       cadence_days: terms.renewal.cadence_days,
       units: terms.renewal.items.reduce((n, i) => n + i.qty, 0),
@@ -104,7 +111,8 @@ export async function buildQuote(container: any, cartId: string): Promise<Quote>
     }
   }
   return {
-    currency: 'EUR', lines: qlines, subtotal_minor: subtotal, discount_minor: 0, shipping_minor,
+    currency: 'EUR', lines: qlines, subtotal_minor: subtotal, discount_minor: promos.discount_minor, shipping_minor,
+    promo_code: dr.promo_code ?? null, promotions: promos.quote,
     tax_included_minor: vatIncluded(total, vatRate(dr.market)), total_now_minor: total,
     offer: { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase },
     next_payment, consent_text_key: dr.purchase === 'subscription' ? `consent.subscription.${dr.market}` : '',
@@ -113,7 +121,23 @@ export async function buildQuote(container: any, cartId: string): Promise<Quote>
 }
 
 const CART_FIELDS = ['id', 'email', 'created_at', 'region_id', 'sales_channel_id', 'customer_id', 'completed_at', 'currency_code', 'metadata',
-  'total', 'tax_total', 'subtotal', 'shipping_total', 'items.*', 'shipping_methods.*', 'shipping_address.*', 'payment_collection.*', 'payment_collection.payment_sessions.*']
+  'total', 'tax_total', 'subtotal', 'shipping_total', 'items.*', 'shipping_methods.*', 'shipping_address.*', 'payment_collection.*', 'payment_collection.payment_sessions.*', ...PROMO_CART_FIELDS]
+
+/** Renewal-flagged promotions (ritora_apply_to_renewals) among those applied; default = none → renewals at full price. */
+export const renewalPromotionsOf = (applied: { renewal: RenewalPromotion | null }[]): RenewalPromotion[] => applied.map(a => a.renewal).filter((r): r is RenewalPromotion => !!r)
+
+/**
+ * Apply / remove the customer's code and record it on the session. Any applied/removed promotion refreshes the payment
+ * collection (Medusa deletes its sessions), so payment must be re-initialised — same rule as a reprice.
+ */
+async function setPromoCode(container: any, cartId: string, code: string | null): Promise<void> {
+  const cart = await retrieveCart(container, cartId)
+  const applied = await applyPromoCode(container, cart, code)
+  const fresh = await retrieveCart(container, cartId)
+  const dr: DrCartMeta = { ...fresh.metadata.dr, promo_code: applied }
+  if (cart.payment_collection) dr.payment_provider = undefined
+  await updateCartWorkflow(container).run({ input: { id: cartId, metadata: { ...fresh.metadata, dr } } })
+}
 
 export async function retrieveCart(container: any, id: string): Promise<any> {
   const { data } = await q(container).graph({ entity: 'cart', fields: CART_FIELDS, filters: { id } })
@@ -174,17 +198,37 @@ export async function createSession(container: any, req: CreateSessionRequest, s
     } as any,
   })
   await applyShipping(container, cart.id, shipping_minor)
+  let promotion_error: CreateSessionResponse['promotion_error']
+  const code = normalizePromoInputSafe(req.promo_code)
+  // per-customer codes (WELCOME: once per email) need the email on the cart before Medusa evaluates them
+  if (req.email && code.value) await updateSession(container, cart.id, { email: req.email })
+  if (code.error) promotion_error = code.error
+  else if (code.value) {
+    try { await setPromoCode(container, cart.id, code.value) } catch (e) {
+      if (!(e instanceof PromoError)) throw e
+      promotion_error = { code: e.promoCode, promo_code: code.value }
+    }
+  }
   await emitLifecycle(container, {
     name: 'Checkout Started', event_id: meta.purchase_event_id + ':cs', market: req.market, locale: req.locale,
     customer: { id: '', email: '', marketing_consent: false }, offer: { offer_id: offer.offer_id, version: offer.version, tier_id: req.tier_id, purchase: req.purchase },
     attribution_id: req.attribution?.attribution_id, attribution: req.attribution, experiment: req.experiment, ...flagsOf(testKind),
   } as any).catch(() => {})
-  return { session_id: cart.id, quote: await buildQuote(container, cart.id), purchase_event_id: meta.purchase_event_id }
+  return { session_id: cart.id, quote: await buildQuote(container, cart.id), purchase_event_id: meta.purchase_event_id, ...(promotion_error ? { promotion_error } : {}) }
 }
 
-export async function updateSession(container: any, id: string, req: UpdateSessionRequest): Promise<{ session_id: string; quote: Quote }> {
+function normalizePromoInputSafe(raw: unknown): { value: string | null; error?: CreateSessionResponse['promotion_error'] } {
+  try { return { value: normalizePromoInput(raw) } } catch (e) {
+    if (e instanceof PromoError) return { value: null, error: { code: e.promoCode, promo_code: String(raw ?? '').slice(0, 64) } }
+    throw e
+  }
+}
+
+export async function updateSession(container: any, id: string, req: UpdateSessionRequest): Promise<UpdateSessionResponse> {
   const cart = await retrieveCart(container, id)
   if (cart.completed_at) throw new DrError('session_completed', 'session already completed', 409)
+  const promoChange = req.promo_code !== undefined
+  const promoCode = promoChange ? normalizePromoInput(req.promo_code) : undefined // malformed → 422 before anything is saved
   const dr: DrCartMeta = { ...cart.metadata.dr }
   const repriced = req.tier_id !== undefined || req.purchase !== undefined || req.order_bump_offer_ids !== undefined
   if (req.tier_id) dr.tier_id = req.tier_id
@@ -220,7 +264,18 @@ export async function updateSession(container: any, id: string, req: UpdateSessi
   if (started) dr.checkout_started_identified = true
   await updateCartWorkflow(container).run({ input: { id, ...data } })
   if (started) await emitLifecycle(container, started as any).catch(() => {})
-  return { session_id: id, quote: await buildQuote(container, id) }
+  let promotion_error: UpdateSessionResponse['promotion_error']
+  if (promoChange) {
+    await setPromoCode(container, id, promoCode ?? null) // PromoError → 422; the previous code stays applied
+  } else if (repriced && dr.promo_code) {
+    // re-validate the code against the new cart (a minimum / product rule may no longer match)
+    try { await setPromoCode(container, id, dr.promo_code) } catch (e) {
+      if (!(e instanceof PromoError)) throw e
+      await setPromoCode(container, id, null)
+      promotion_error = { code: e.promoCode, promo_code: dr.promo_code }
+    }
+  }
+  return { session_id: id, quote: await buildQuote(container, id), ...(promotion_error ? { promotion_error } : {}) }
 }
 
 export async function initPayment(container: any, id: string, req: InitPaymentRequest): Promise<InitPaymentResponse> {
@@ -345,7 +400,7 @@ export async function finalizeOrder(container: any, orderId: string, idempotency
   return locking.execute(`dr:finalize:${orderId}`, async () => {
     const { data } = await q(container).graph({
       entity: 'order',
-      fields: ['id', 'display_id', 'email', 'customer_id', 'metadata', 'currency_code', 'total', 'shipping_address.*', 'items.*', 'shipping_total', 'region_id'],
+      fields: ['id', 'display_id', 'email', 'customer_id', 'metadata', 'currency_code', 'total', 'original_total', 'discount_total', 'shipping_address.*', 'items.*', 'shipping_total', 'region_id'],
       filters: { id: orderId },
     })
     const order = data[0]
@@ -360,24 +415,33 @@ export async function finalizeOrder(container: any, orderId: string, idempotency
     const terms = resolveTerms(offer, dr.tier_id, dr.purchase)
     const display_id = brandDisplayId(order.display_id)
     const totalMinor = Math.round(Number(order.total) * 100)
+    // Promotions: Medusa copied the cart adjustments onto the order; record the code(s) + amount for reporting / CS.
+    const promos = await cartPromotions(container, cart)
+    const orderDiscount = Math.max(0, Math.round((Number(order.original_total ?? order.total) - Number(order.total)) * 100)) || promos.discount_minor
+    const renewal_promotions = renewalPromotionsOf(promos.applied)
+    const firstRenewal = terms.renewal ? renewalCharge({ renewal_price_minor: terms.renewal.price_minor, shipping_minor: terms.renewal.shipping_minor, items: terms.renewal.items, renewal_promotions }, 1) : null
     const snapshot: any = {
       brand: DEFAULT_BRAND, display_id, offer: { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase, snapshot: offer },
       market: dr.market, locale: dr.locale, attribution: dr.attribution, experiment: dr.experiment, attribution_id: dr.attribution?.attribution_id,
       purchase_event_id: purchaseEventId(orderId), checkout_event_id: dr.purchase_event_id, marketing_consent: !!dr.marketing_consent, subscription_consent: dr.subscription_consent ?? null,
       payment_provider: dr.payment_provider, seller_entity: dr.seller_entity ?? sellerEntity(dr.payment_provider!), funnel_id: dr.funnel_id, funnel_version: dr.funnel_version, ...flagsOf(dr.test ? 'test' : dr.controlled_test ? 'controlled' : null), renewal_index: 0, is_renewal: false, total_minor: totalMinor, finalized: true,
       payment_method_ref: vaultRef(dr.payment_provider!, sessionData(cart, dr), dr, cartId).ref,
-      next_payment_disclosed: terms.renewal ? { amount_minor: terms.renewal.price_minor + terms.renewal.shipping_minor, cadence_days: terms.renewal.cadence_days } : null,
+      next_payment_disclosed: terms.renewal ? { amount_minor: firstRenewal!.amount_minor, cadence_days: terms.renewal.cadence_days, ...(firstRenewal!.promo_minor ? { discount_minor: firstRenewal!.promo_minor } : {}) } : null,
+      discount_minor: orderDiscount, promo_code: dr.promo_code ?? null,
+      promotions: promos.applied.map(a => ({ code: a.code, promotion_id: a.promotion_id, label: a.label, automatic: a.automatic, discount_minor: a.discount_minor, applies_to_renewals: !!a.renewal, renewal_cycles: a.renewal?.cycles ?? null })),
     }
     let sub: any = null
     if (dr.purchase === 'subscription' && terms.renewal) {
-      sub = await createSubscriptionFromOrder(container, { order, cart, dr, offer, terms, paymentSessionData: sessionData(cart, dr) })
+      sub = await createSubscriptionFromOrder(container, { order, cart, dr, offer, terms, paymentSessionData: sessionData(cart, dr), renewalPromotions: renewal_promotions })
       snapshot.subscription_id = sub.id
     }
     await updateOrderWorkflow(container).run({ input: { id: orderId, user_id: 'system', metadata: { ...order.metadata, ...flagsOf(dr.test ? 'test' : dr.controlled_test ? 'controlled' : null), dr: snapshot } } as any })
     const pay = await orderPayment(container, orderId)
     const refs = paymentRefsFromSessionData(dr.payment_provider!, pay?.data ?? cart.payment_collection?.payment_sessions?.[0]?.data)
+    // The amount actually charged (after promotions) — Klaviyo / Meta CAPI values use it, never the pre-discount price.
+    const chargedMinor = pay?.amount != null ? Math.round(Number(pay.amount) * 100) : totalMinor
     await recordOrderCharge(container, {
-      order_id: orderId, provider: dr.payment_provider!, amount_minor: pay?.amount != null ? Math.round(Number(pay.amount) * 100) : totalMinor, payment_id: refs.payment_id, charge_id: refs.charge_id,
+      order_id: orderId, provider: dr.payment_provider!, amount_minor: chargedMinor, payment_id: refs.payment_id, charge_id: refs.charge_id,
       fee_minor: refs.financials?.fee_minor ?? null, net_minor: refs.financials?.net_minor ?? null, balance_transaction_id: refs.financials?.balance_transaction_id ?? null,
       subscription_id: snapshot.subscription_id ?? null, seller_entity: snapshot.seller_entity ?? null, test: !!dr.test, controlled_test: !!dr.controlled_test, kind_detail: 'first_order',
     })
@@ -388,7 +452,7 @@ export async function finalizeOrder(container: any, orderId: string, idempotency
     const capiAttribution = dr.attribution ? { ...dr.attribution, client_ip_address: dr.client_ip ?? dr.attribution.client_ip_address, client_user_agent: dr.client_ua ?? dr.attribution.client_user_agent } : dr.attribution
     const sourceUrl = dr.checkout_url ?? process.env.DR_CHECKOUT_URL ?? 'https://ritora.shop/checkout'
     const base = { ...flagsOf(dr.test ? 'test' : dr.controlled_test ? 'controlled' : null), market: dr.market, locale: dr.locale, customer, order_id: orderId, currency: 'EUR' as const, attribution_id: dr.attribution?.attribution_id, offer: snapshot.offer && { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase } }
-    await emitLifecycle(container, { ...base, name: 'Order Placed', event_id: purchaseEventId(orderId), value_minor: totalMinor, items, renewal_index: 0, attribution: capiAttribution, experiment: dr.experiment, event_source_url: sourceUrl } as any)
+    await emitLifecycle(container, { ...base, name: 'Order Placed', event_id: purchaseEventId(orderId), value_minor: chargedMinor, ...(snapshot.promo_code || snapshot.promotions.length ? { discount_minor: orderDiscount, promo_codes: snapshot.promotions.map((p: any) => p.code) } : {}), items, renewal_index: 0, attribution: capiAttribution, experiment: dr.experiment, event_source_url: sourceUrl } as any)
     if (sub) await emitLifecycle(container, { ...base, name: 'Subscription Started', event_id: subscribeEventId(orderId), subscription_id: sub.id, value_minor: terms.renewal!.price_minor, attribution: capiAttribution, event_source_url: sourceUrl })
     return snapshot
   })

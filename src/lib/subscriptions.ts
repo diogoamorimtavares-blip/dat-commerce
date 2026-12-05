@@ -13,6 +13,7 @@ import { gatewayFor, stripeClient } from './payments/gateway'
 import { recordOrderCharge } from './payments/record'
 import { sellerEntity } from './entities'
 import { DrError, addDays, allocateLines, vatIncluded } from './offers'
+import { renewalCharge, type RenewalPromotion } from './promotions'
 import { vatRate } from './brand'
 
 const svc = (c: any): any => c.resolve('dr_subscription')
@@ -30,7 +31,7 @@ export function vaultRef(provider: string, session: any, dr: any, cartId: string
   return { ref: `manual_test:${dr.test_vault ?? 'ok'}:${cartId}` }
 }
 
-export async function createSubscriptionFromOrder(container: any, p: { order: any; cart: any; dr: any; offer: OfferVersion; terms: any; paymentSessionData: any }) {
+export async function createSubscriptionFromOrder(container: any, p: { order: any; cart: any; dr: any; offer: OfferVersion; terms: any; paymentSessionData: any; renewalPromotions?: RenewalPromotion[] }) {
   const existing = await svc(container).listDrSubscriptions({ origin_order_id: p.order.id })
   if (existing[0]) return existing[0]
   const r = p.terms.renewal
@@ -44,6 +45,7 @@ export async function createSubscriptionFromOrder(container: any, p: { order: an
     payment_provider: p.dr.payment_provider, payment_method_ref: vault.ref, provider_customer_ref: vault.customer ?? null,
     shipping_address: pickAddress(a), origin_order_id: p.order.id,
     attribution_id: p.dr.attribution?.attribution_id ?? null, attribution: p.dr.attribution ?? null, experiment: p.dr.experiment ?? null,
+    renewal_promotions: p.renewalPromotions?.length ? p.renewalPromotions : null, // ONLY promotions flagged ritora_apply_to_renewals
     seller_entity: p.dr.seller_entity ?? sellerEntity(p.dr.payment_provider), test: !!p.dr.test, controlled_test: !!p.dr.controlled_test, marketing_consent: !!p.dr.marketing_consent, consent: p.dr.subscription_consent ?? null,
   })
 }
@@ -265,7 +267,7 @@ export async function runRenewals(container: any, now = new Date()): Promise<Ren
     // reminder
     if ((sub.status === 'active' || sub.status === 'paused') && due > now && due <= addDays(now, RENEWAL_REMINDER_DAYS_BEFORE) && (!sub.last_reminder_for || +new Date(sub.last_reminder_for) !== +due)) {
       await s.updateDrSubscriptions({ id: sub.id, last_reminder_for: due })
-      await lifecycle(container, sub, 'Renewal Upcoming', { value_minor: sub.renewal_price_minor + sub.shipping_minor, renewal_index: sub.renewal_index + 1, next_charge_at: due.toISOString() }); report.reminded.push(sub.id)
+      await lifecycle(container, sub, 'Renewal Upcoming', { value_minor: renewalCharge(sub, sub.renewal_index + 1).amount_minor, renewal_index: sub.renewal_index + 1, next_charge_at: due.toISOString() }); report.reminded.push(sub.id)
     }
     if (due > now) continue
     if (sub.status === 'paused' && sub.paused_until && new Date(sub.paused_until) > now) continue
@@ -294,13 +296,15 @@ export async function renewOne(container: any, sub: any, now: Date): Promise<{ o
     await cancelPendingIntent(sub)
     sub = { ...sub, payment_action: null }
   }
-  const discount = sub.next_discount_percent ? Math.round((sub.renewal_price_minor * sub.next_discount_percent) / 100) : 0
-  const amount = sub.renewal_price_minor - discount + sub.shipping_minor
+  // save-offer discount + renewal-flagged promotions (default: none — a checkout code discounts the first order only)
+  const rc = renewalCharge(sub, idx)
+  const amount = rc.amount_minor
+  const promoMeta = rc.promo_minor ? { discount_minor: rc.discount_minor, promo_codes: rc.promo_codes, charged_shipping_minor: rc.shipping_minor } : null
   const key = `renewal:${sub.id}:${idx}:${sub.failed_attempts}`
   const r = await chargeOffSession({ provider: sub.payment_provider, payment_method_ref: sub.payment_method_ref, amount_minor: amount, currency: 'EUR', email: sub.email, idempotency_key: key, description: `Ritora renewal ${idx}`,
     metadata: { dr_kind: 'renewal', subscription_id: sub.id, renewal_index: String(idx), ...(sub.test ? { test: 'true' } : {}), ...(sub.controlled_test ? { controlled_test: 'true' } : {}) } })
   if (r.ok) {
-    const order = await applyRenewalSuccess(container, sub, idx, amount, r, now)
+    const order = await applyRenewalSuccess(container, sub, idx, amount, r, now, promoMeta)
     return { outcome: 'charged', order_id: order.id }
   }
   // dunning
@@ -313,7 +317,7 @@ export async function renewOne(container: any, sub: any, now: Date): Promise<{ o
   const patch: Record<string, unknown> = { id: sub.id, status: 'past_due', failed_attempts: attempts, first_failed_at: firstFailed, next_charge_at: nextAt }
   if (r.requires_action && r.intent_id) {
     // SCA on a merchant-initiated renewal: keep the intent for the customer to confirm on-session; dunning continues meanwhile.
-    patch.payment_action = { provider: sub.payment_provider, intent_id: r.intent_id, amount_minor: amount, goods_minor: amount - sub.shipping_minor, renewal_index: idx, created_at: now.toISOString() }
+    patch.payment_action = { provider: sub.payment_provider, intent_id: r.intent_id, amount_minor: amount, goods_minor: amount - (promoMeta?.charged_shipping_minor ?? sub.shipping_minor), renewal_index: idx, created_at: now.toISOString(), ...(promoMeta ? { promo: promoMeta } : {}) }
   }
   await s.updateDrSubscriptions(patch)
   if (patch.payment_action) {
@@ -340,9 +344,11 @@ async function cancelPendingIntent(sub: any) {
 }
 
 /** Success bookkeeping shared by the scheduler charge and the SCA recovery path. */
-async function applyRenewalSuccess(container: any, sub: any, idx: number, amount: number, r: { reference?: string; charge_id?: string | null; fee_minor?: number | null; net_minor?: number | null; balance_transaction_id?: string | null }, now: Date) {
+async function applyRenewalSuccess(container: any, sub: any, idx: number, amount: number, r: { reference?: string; charge_id?: string | null; fee_minor?: number | null; net_minor?: number | null; balance_transaction_id?: string | null }, now: Date, promo: { discount_minor: number; promo_codes: string[]; charged_shipping_minor: number } | null = null) {
   const s = svc(container)
-  const order = await createRenewalOrder(container, sub, idx, amount - sub.shipping_minor, r.reference!, now, {}, r)
+  // a renewal promotion may discount shipping: the order's shipping line is what was charged
+  const orderSub = promo ? { ...sub, shipping_minor: promo.charged_shipping_minor } : sub
+  const order = await createRenewalOrder(container, orderSub, idx, amount - orderSub.shipping_minor, r.reference!, now, promo ? { discount_minor: promo.discount_minor, promo_codes: promo.promo_codes, promo_code: promo.promo_codes[0] ?? null } : {}, r)
   const wasPastDue = sub.status === 'past_due'
   await s.updateDrSubscriptions({ id: sub.id, status: 'active', renewal_index: idx, failed_attempts: 0, first_failed_at: null, next_charge_at: addDays(now, sub.cadence_days), next_discount_percent: null, skipped_next: false, paused_until: null, payment_action: null })
   if (wasPastDue) await lifecycle(container, sub, 'Payment Recovered', { order_id: order.id, renewal_index: idx })
@@ -364,7 +370,7 @@ export async function completeRenewalFromIntent(container: any, subscriptionId: 
     if (it.status !== 'succeeded') return { status: 'requires_action' as const }
     const amount = Number(a.amount_minor)
     const f = it.financials
-    const order = await applyRenewalSuccess(container, sub, Number(a.renewal_index), amount, { reference: intentId, charge_id: f?.charge_id ?? null, fee_minor: f?.fee_minor ?? null, net_minor: f?.net_minor ?? null, balance_transaction_id: f?.balance_transaction_id ?? null }, now)
+    const order = await applyRenewalSuccess(container, sub, Number(a.renewal_index), amount, { reference: intentId, charge_id: f?.charge_id ?? null, fee_minor: f?.fee_minor ?? null, net_minor: f?.net_minor ?? null, balance_transaction_id: f?.balance_transaction_id ?? null }, now, a.promo ?? null)
     return { status: 'completed' as const, order_id: order.id }
   })
 }

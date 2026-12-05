@@ -21,6 +21,7 @@ export function buildKlaviyoEvent(e: LifecycleEvent) {
           // payments: 'Payment Action Required' carries action_url (the email's 3DS link); 'Refund Issued' / 'Dispute Opened' carry amounts.
           ...(e.action_url ? { action_url: e.action_url } : {}), ...(e.payment_provider ? { payment_provider: e.payment_provider } : {}),
           ...(e.refund ? { refund_amount: e.refund.amount_minor / 100, refund_full: e.refund.full } : {}),
+          ...(e.promo_codes?.length ? { promo_codes: e.promo_codes, discount: (e.discount_minor ?? 0) / 100 } : {}),
           ...(e.dispute ? { dispute_amount: e.dispute.amount_minor / 100, dispute_reason: e.dispute.reason } : {}),
           // 'Order Fulfilled': shipping-flow tracking link; 'Checkout Started': the checkout URL (abandonment flow).
           ...(e.tracking?.url ? { tracking_url: e.tracking.url } : {}), ...(e.tracking?.number ? { tracking_number: e.tracking.number } : {}),
