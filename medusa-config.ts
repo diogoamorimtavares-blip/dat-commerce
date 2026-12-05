@@ -1,0 +1,68 @@
+import { loadEnv, defineConfig, Modules } from '@medusajs/framework/utils'
+
+loadEnv(process.env.NODE_ENV || 'development', process.cwd())
+
+const redisUrl = process.env.REDIS_URL
+// pp_system_default (built-in manual provider) is always available as the test provider.
+const paymentProviders: any[] = []
+if (process.env.STRIPE_API_KEY) {
+  paymentProviders.push({
+    resolve: '@medusajs/payment-stripe',
+    id: 'stripe',
+    options: {
+      apiKey: process.env.STRIPE_API_KEY,
+      webhookSecret: process.env.STRIPE_WEBHOOK_SECRET,
+      capture: true,
+      automaticPaymentMethods: true, // cards, Apple Pay, Google Pay, Link
+      paymentDescription: 'Ritora',
+    },
+  })
+}
+if (process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET) {
+  paymentProviders.push({
+    resolve: './src/modules/payment-paypal',
+    id: 'paypal',
+    options: {
+      clientId: process.env.PAYPAL_CLIENT_ID,
+      clientSecret: process.env.PAYPAL_CLIENT_SECRET,
+      env: process.env.PAYPAL_ENV || 'sandbox',
+    },
+  })
+}
+
+const redisModules = redisUrl
+  ? [
+      { key: Modules.EVENT_BUS, resolve: '@medusajs/medusa/event-bus-redis', options: { redisUrl } },
+      { key: Modules.CACHE, resolve: '@medusajs/medusa/cache-redis', options: { redisUrl } },
+      { key: Modules.LOCKING, resolve: '@medusajs/medusa/locking', options: {
+          providers: [{ resolve: '@medusajs/medusa/locking-redis', id: 'locking-redis', is_default: true, options: { redisUrl } }],
+      } },
+      { key: Modules.WORKFLOW_ENGINE, resolve: '@medusajs/medusa/workflow-engine-redis', options: { redis: { redisUrl } } },
+    ]
+  : []
+
+export default defineConfig({
+  projectConfig: {
+    databaseUrl: process.env.DATABASE_URL,
+    redisUrl,
+    workerMode: (process.env.MEDUSA_WORKER_MODE as 'shared' | 'worker' | 'server') || 'shared',
+    http: {
+      storeCors: process.env.STORE_CORS || '',
+      adminCors: process.env.ADMIN_CORS || '',
+      authCors: process.env.AUTH_CORS || '',
+      jwtSecret: process.env.JWT_SECRET || 'supersecret',
+      cookieSecret: process.env.COOKIE_SECRET || 'supersecret',
+    },
+  },
+  admin: {
+    disable: process.env.DISABLE_MEDUSA_ADMIN === 'true',
+    backendUrl: process.env.MEDUSA_BACKEND_URL,
+  },
+  modules: [
+    ...redisModules,
+    { resolve: '@medusajs/medusa/payment', options: { providers: paymentProviders } },
+    { resolve: './src/modules/dr_offer', key: 'dr_offer' },
+    { resolve: './src/modules/dr_subscription', key: 'dr_subscription' },
+    { resolve: './src/modules/dr_event', key: 'dr_event' },
+  ],
+})
