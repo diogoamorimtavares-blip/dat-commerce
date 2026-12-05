@@ -25,6 +25,7 @@ medusaIntegrationTestRunner({
   testSuite: ({ api, getContainer }) => {
     let pk = ''
     const hdr = () => ({ headers: { 'x-publishable-api-key': pk } })
+    const ppHdr = () => ({ headers: { 'x-publishable-api-key': pk, 'x-dr-bff-secret': 'test-bff' } })
     const bff = (email: string, extra: Record<string, string> = {}) => ({ headers: { 'x-publishable-api-key': pk, 'x-dr-bff-secret': 'test-bff', 'x-dr-customer-email': email, ...extra } })
     const addr = { first_name: 'Ana', last_name: 'Prueba', address_1: 'Calle Mayor 1', city: 'Madrid', postal_code: '28001', country_code: 'es' }
     const attribution = () => ({ attribution_id: randomUUID(), first_touch: { at: new Date().toISOString(), landing_path: '/a' }, last_touch: { at: new Date().toISOString(), landing_path: '/a', fbc: 'fb.1.x' }, market: 'es', device: 'mobile', creative_id: 'c1' })
@@ -240,7 +241,7 @@ medusaIntegrationTestRunner({
       const done = await api.post(`/store/dr/checkout/sessions/${id}/complete`, { idempotency_key: 'c' }, hdr())
       const o = (await c.resolve('order').listOrders({ id: done.data.order_id }))[0]
       expect(o.metadata.dr).toMatchObject({ seller_entity: 'hk', funnel_id: 'ritora-main', funnel_version: 2 })
-      await expect(api.post(`/store/dr/post-purchase/${done.data.order_id}/accept`, { offer_id: 'ritora-routine', tier_id: '1x', idempotency_key: 'x' }, hdr())).rejects.toMatchObject({ response: { data: { code: 'offer_not_allowed' } } })
+      await expect(api.post(`/store/dr/post-purchase/${done.data.order_id}/accept`, { offer_id: 'ritora-routine', tier_id: '1x', idempotency_key: 'x', session_token: id }, ppHdr())).rejects.toMatchObject({ response: { data: { code: 'offer_not_allowed' } } })
       // offers are versioned the same way
       const cur = (await api.get('/store/dr/offers/ritora-relax', hdr())).data.offer
       const nv = await saveOfferVersion(c, { ...cur, order_bump_offer_ids: ['ritora-metabolism', 'ritora-routine'] })
@@ -359,10 +360,13 @@ medusaIntegrationTestRunner({
 
     it('post-purchase one-click accept charges the saved method once', async () => {
       const r = await buy({ purchase: 'subscription' })
-      const body = { offer_id: 'ritora-metabolism', tier_id: '1x', idempotency_key: 'pp1' }
-      const a = await api.post(`/store/dr/post-purchase/${r.complete.order_id}/accept`, body, hdr())
+      const body = { offer_id: 'ritora-metabolism', tier_id: '1x', idempotency_key: 'pp1', session_token: r.id }
+      // the order id alone never charges: no BFF secret → 401; secret but another session's token → 403
+      await expect(api.post(`/store/dr/post-purchase/${r.complete.order_id}/accept`, body, hdr())).rejects.toMatchObject({ response: { status: 401 } })
+      await expect(api.post(`/store/dr/post-purchase/${r.complete.order_id}/accept`, { ...body, session_token: 'cart_not_this_one' }, ppHdr())).rejects.toMatchObject({ response: { status: 403 } })
+      const a = await api.post(`/store/dr/post-purchase/${r.complete.order_id}/accept`, body, ppHdr())
       expect(a.data.status).toBe('completed')
-      const b = await api.post(`/store/dr/post-purchase/${r.complete.order_id}/accept`, body, hdr()); expect(b.data.order_id).toBe(a.data.order_id)
+      const b = await api.post(`/store/dr/post-purchase/${r.complete.order_id}/accept`, body, ppHdr()); expect(b.data.order_id).toBe(a.data.order_id)
       // one-off: a plain order, no subscription, no credit against anything
       const o = (await getContainer().resolve('order').listOrders({ id: a.data.order_id }))[0]
       expect(o.metadata.dr).toMatchObject({ post_purchase: true, one_off: true, is_renewal: false, parent_order_id: r.complete.order_id }); expect(o.metadata.dr.subscription_id).toBeUndefined()

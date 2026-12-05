@@ -1,6 +1,7 @@
 import type { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
 import { timingSafeEqual } from 'node:crypto'
 import { DrError } from '../../../lib/offers'
+import { safeEqual } from '../../../lib/safe-equal'
 
 export async function handle(res: MedusaResponse, fn: () => Promise<unknown>, status = 200) {
   try {
@@ -30,6 +31,10 @@ export const scId = (req: any): string | undefined => req.publishable_key_contex
 export function requireBffSecretIfConfigured(req: MedusaRequest): void {
   const secret = process.env.DR_BFF_SECRET
   if (!secret) return
-  const got = String(req.headers['x-dr-bff-secret'] ?? '')
-  if (!(got.length === secret.length && timingSafeEqual(Buffer.from(got), Buffer.from(secret)))) throw new DrError('unauthorized', 'invalid BFF credentials', 401)
+  if (!safeEqual(String(req.headers['x-dr-bff-secret'] ?? ''), secret)) throw new DrError('unauthorized', 'invalid BFF credentials', 401)
+}
+
+/** Money-moving server-to-server calls: x-dr-bff-secret MUST match DR_BFF_SECRET — fails closed when the secret is not configured. */
+export function requireBffSecret(req: MedusaRequest): void {
+  if (!safeEqual(String(req.headers['x-dr-bff-secret'] ?? ''), process.env.DR_BFF_SECRET ?? '')) throw new DrError('unauthorized', 'invalid BFF credentials', 401)
 }

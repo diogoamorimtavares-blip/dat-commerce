@@ -7,6 +7,7 @@ import { getOffer } from './checkout'
 import { getFunnel } from './funnels'
 import { DrError } from './offers'
 import { createRenewalOrder } from './subscriptions'
+import { safeEqual } from './safe-equal'
 
 const units = (items: { qty: number }[]) => items.reduce((n, i) => n + i.qty, 0)
 const oneTimeTotal = (t: OfferTier) => t.one_time!.price_minor + t.one_time!.shipping_minor
@@ -61,7 +62,7 @@ export async function stepsForOrderMeta(container: any, dr: any): Promise<PostPu
 
 async function loadParent(container: any, orderId: string) {
   const q = container.resolve(ContainerRegistrationKeys.QUERY)
-  const { data } = await q.graph({ entity: 'order', fields: ['id', 'email', 'customer_id', 'metadata', 'shipping_address.*'], filters: { id: orderId } })
+  const { data } = await q.graph({ entity: 'order', fields: ['id', 'email', 'customer_id', 'created_at', 'metadata', 'shipping_address.*'], filters: { id: orderId } })
   const parent = data[0]
   if (!parent?.metadata?.dr) throw new DrError('order_not_found', 'order not found', 404)
   return parent
@@ -73,10 +74,47 @@ export async function postPurchaseOffers(container: any, orderId: string): Promi
   return { order_id: orderId, steps: await stepsForOrderMeta(container, parent.metadata.dr) }
 }
 
+/** How long after the order the checkout session token may authorise a one-click charge. */
+export const POST_PURCHASE_WINDOW_MS = 2 * 60 * 60 * 1000
+
+/** Who is asking to charge the order's saved method. The route only builds this AFTER the BFF secret matched. */
+export interface PostPurchaseAuth {
+  /** The checkout session token (cart_…) the order was completed from — only the buyer's browser received it. */
+  session_token?: string
+  /** A BFF-verified signed-in customer (account flow). */
+  customer?: { id?: string; email?: string }
+}
+
+/** The cart (= checkout session token) an order was completed from. */
+async function orderCartId(container: any, orderId: string): Promise<string | undefined> {
+  const q = container.resolve(ContainerRegistrationKeys.QUERY)
+  const { data } = await q.graph({ entity: 'order_cart', fields: ['cart_id'], filters: { order_id: orderId } }).catch(() => ({ data: [] as any[] }))
+  return data[0]?.cart_id ?? undefined
+}
+
+/**
+ * Binds a one-click charge to the buyer. Accepts EITHER the order's own checkout session token within
+ * POST_PURCHASE_WINDOW_MS of the order, OR a BFF-verified customer whose id / email matches the order.
+ * Knowing the order id alone is never enough.
+ */
+export function assertPostPurchaseBinding(parent: { customer_id?: string | null; email?: string | null; created_at?: string | Date | null }, cartId: string | undefined, auth: PostPurchaseAuth | undefined, now = Date.now()): void {
+  const token = typeof auth?.session_token === 'string' ? auth.session_token : ''
+  if (token && cartId && safeEqual(token, cartId)) {
+    const at = parent.created_at ? new Date(parent.created_at).getTime() : NaN
+    if (Number.isFinite(at) && now - at <= POST_PURCHASE_WINDOW_MS) return
+    throw new DrError('post_purchase_window_closed', 'the one-click window for this order has closed', 403)
+  }
+  const c = auth?.customer
+  if (c?.id && parent.customer_id && safeEqual(c.id, parent.customer_id)) return
+  if (c?.email && parent.email && safeEqual(c.email.toLowerCase(), parent.email.toLowerCase())) return
+  throw new DrError('post_purchase_forbidden', 'not authorised to charge this order', 403)
+}
+
 /** One-click post-purchase: charge the saved method off-session and create an add-on order linked to the parent. Idempotent on idempotency_key. */
-export async function acceptPostPurchase(container: any, orderId: string, req: PostPurchaseAcceptRequest): Promise<PostPurchaseAcceptResponse> {
+export async function acceptPostPurchase(container: any, orderId: string, req: PostPurchaseAcceptRequest, auth: PostPurchaseAuth): Promise<PostPurchaseAcceptResponse> {
   if (!req?.idempotency_key) throw new DrError('idempotency_key_required', 'idempotency_key required')
   const parent = await loadParent(container, orderId)
+  assertPostPurchaseBinding(parent, auth?.session_token ? await orderCartId(container, orderId) : undefined, auth)
   const dr = parent.metadata.dr
   if (!dr?.payment_method_ref) throw new DrError('no_saved_payment_method', 'order has no saved payment method', 409)
   const done = dr.post_purchase?.[req.idempotency_key]

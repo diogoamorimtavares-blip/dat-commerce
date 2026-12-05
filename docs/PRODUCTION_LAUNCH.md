@@ -33,7 +33,7 @@ Notes: `render-env.sh` with `DC_LIVE=1` refuses manual_test, test keys, any SHOP
 
 ## B. Owner steps in dashboards
 1. Stripe: create a restricted/secret live key (Developers > API keys) and the publishable key; paste both into `secrets/staging.env` on the VPS (A.2). The webhook is created by the script; check Developers > Webhooks shows the endpoint enabled.
-2. Cloudflare Workers > datsites-dr > Settings > Variables and Secrets > Add **secret** `MEDUSA_BFF_SECRET` = VPS `DR_BFF_SECRET` value (the Worker reads this name; Medusa reads `DR_BFF_SECRET`). Type: Secret. Deploy not required for a secret, but it applies on next deploy.
+2. Cloudflare Workers > datsites-dr > Settings > Variables and Secrets > Add **secret** `MEDUSA_BFF_SECRET` = VPS `DR_BFF_SECRET` value (the Worker reads this name; Medusa reads `DR_BFF_SECRET`). Type: Secret. Deploy not required for a secret, but it applies on next deploy. **Required before this backend serves one-click post-purchase:** `POST /store/dr/post-purchase/:order_id/accept` fails closed (401) without a matching `x-dr-bff-secret`, and also needs the buyer's checkout session token (the Worker's HttpOnly `dr_pp` cookie) or a BFF-verified matching customer (403 otherwise).
 3. Cloudflare Access app for medusa.datops.dev: Zero Trust > Access > Applications > Self-hosted, hostnames with paths `/app*` and `/admin*` > policy Allow, email dtavares@dat.supply (plus tunnel ingress + DNS for the hostname). `/reporting*` stays outside Access.
 
 ## C. The merge (datsites)

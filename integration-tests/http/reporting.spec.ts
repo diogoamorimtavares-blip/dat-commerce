@@ -43,7 +43,7 @@ medusaIntegrationTestRunner({
       await api.post(`/store/dr/checkout/sessions/${id}/payment`, { provider: 'manual_test', idempotency_key: 'p', test_vault: o.vault, subscription_consent: o.purchase === 'subscription' ? { accepted: true, text_key: 'k', shown_at: new Date().toISOString() } : undefined }, hdr())
       const c = await api.post(`/store/dr/checkout/sessions/${id}/complete`, { idempotency_key: 'c' }, hdr())
       expect(c.data.status).toBe('completed')
-      return { email, ...c.data }
+      return { email, session_id: id, ...c.data }
     }
     const today = () => new Date().toISOString().slice(0, 10)
     const range = () => `start_date=${addDays(new Date(), -2).toISOString().slice(0, 10)}&end_date=${addDays(new Date(), 2).toISOString().slice(0, 10)}`
@@ -59,7 +59,7 @@ medusaIntegrationTestRunner({
       const sub = await buy({ purchase: 'subscription', funnel: 'rep-funnel', email: 'sub@example.com' })
       ids.subOrder = sub.order_id; ids.sub = sub.subscription_id
       const step = (await api.get(`/store/dr/post-purchase/${sub.order_id}/offers`, hdr())).data.steps[0] // the tier the page shows
-      const up = await api.post(`/store/dr/post-purchase/${sub.order_id}/accept`, { offer_id: step.offer_id, tier_id: step.tier_id, idempotency_key: 'up1' }, hdr())
+      const up = await api.post(`/store/dr/post-purchase/${sub.order_id}/accept`, { offer_id: step.offer_id, tier_id: step.tier_id, idempotency_key: 'up1', session_token: sub.session_id }, { headers: { ...hdr().headers, 'x-dr-bff-secret': 'test-bff' } })
       expect(up.data.status).toBe('completed'); ids.upsell = up.data.order_id
       const rep = await runRenewals(c, addDays(new Date(), 31)); ids.renewal = rep.orders[rep.charged.indexOf(ids.sub)]
       expect(ids.renewal).toBeTruthy()

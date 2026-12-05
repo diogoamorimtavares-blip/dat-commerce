@@ -172,7 +172,10 @@ export interface CompleteResponse {
 
 // POST /store/dr/post-purchase/:order_id/accept  { offer_id, tier_id, idempotency_key }
 // one-click: charges the saved method off-session, appends to the same fulfilment where possible.
-export interface PostPurchaseAcceptRequest { offer_id: string; tier_id: string; idempotency_key: string }
+/** POST /store/dr/post-purchase/:order_id/accept — server-to-server only: header x-dr-bff-secret = DR_BFF_SECRET (401 otherwise),
+ *  and bound to the buyer (403 otherwise): `session_token` = the checkout session token (cart_…) the order was completed from,
+ *  within 2 h of the order — or BFF-verified x-dr-customer-id / x-dr-customer-email headers matching the order (account flow). */
+export interface PostPurchaseAcceptRequest { offer_id: string; tier_id: string; idempotency_key: string; session_token?: string }
 /** status 'completed' → charged_minor is the EXACT amount charged to the saved method (price + shipping of the step's one-time terms). */
 export interface PostPurchaseAcceptResponse {
   status: 'completed' | 'requires_action' | 'failed'
