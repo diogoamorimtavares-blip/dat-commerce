@@ -12,4 +12,4 @@ process.env.DB_PASSWORD = process.env.DB_PASSWORD || 'medusa_dev'
 process.env.DB_TEMP_NAME = process.env.DB_TEMP_NAME || `dc_commerce_it_${process.pid}`
 // The seed tracks inventory (manage_inventory, RITORA_INITIAL_STOCK default 0): stock the test warehouse so checkouts can
 // reserve. Only NEW levels in the per-process test DB get this quantity.
-process.env.RITORA_INITIAL_STOCK = process.env.RITORA_INITIAL_STOCK || '1000000'
+if (process.env.TEST_TYPE === 'integration:http') process.env.RITORA_INITIAL_STOCK = process.env.RITORA_INITIAL_STOCK || '1000000'
