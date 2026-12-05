@@ -8,7 +8,7 @@ import type { MarketKey } from './offer'
 import type { PaymentProviderId } from './store-api'
 
 export type FunnelStatus = 'provisional' | 'approved' | 'retired'
-export type SellerEntityKey = 'uk' | 'hk'
+export type SellerEntityKey = 'pt' | 'uk' | 'hk'
 
 export interface FunnelPaymentRouting {
   /** Button order for the BFF; only configured providers are ever returned. Empty/omitted → env DR_PAYMENT_PROVIDER_ORDER. */

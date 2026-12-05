@@ -53,9 +53,9 @@ describe('provider entities + order + success url', () => {
     process.env.DR_PAYMENT_PROVIDER_ORDER = 'paypal, stripe'
     expect(enabledProviders().map(p => p.id)).toEqual(['paypal', 'stripe', 'manual_test'])
   })
-  it('seller entity only accepts uk|hk (case-insensitive)', () => {
+  it('seller entity only accepts pt|uk|hk (case-insensitive)', () => {
     process.env.DR_PAYMENT_ENTITY_STRIPE = 'UK'; process.env.DR_PAYMENT_ENTITY_PAYPAL = 'hk'; process.env.DR_PAYMENT_ENTITY_AIRWALLEX = 'pt'
-    expect([sellerEntity('stripe'), sellerEntity('paypal'), sellerEntity('airwallex'), sellerEntity('manual_test')]).toEqual(['uk', 'hk', null, null])
+    expect([sellerEntity('stripe'), sellerEntity('paypal'), sellerEntity('airwallex'), sellerEntity('manual_test')]).toEqual(['uk', 'hk', 'pt', null]); process.env.DR_PAYMENT_ENTITY_AIRWALLEX = 'xx'; expect(sellerEntity('airwallex')).toBeNull()
   })
   it('success url appends the session token', () => {
     expect(successUrl('cart_1')).toBe('https://ritora.shop/checkout/success?session_token=cart_1')
