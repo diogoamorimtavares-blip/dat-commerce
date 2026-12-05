@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 make g+
     && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json* ./
 RUN --mount=type=cache,target=/root/.npm \
-    if [ -f package-lock.json ]; then npm ci --include=dev; else npm install --include=dev; fi
+    if [ -f package-lock.json ]; then npm ci --include=dev --legacy-peer-deps; else npm install --include=dev --legacy-peer-deps; fi
 COPY . .
 # medusa build -> .medusa/server (compiled backend, package.json, admin in public/admin)
 RUN npm run build
@@ -19,15 +19,14 @@ RUN npm run build
 FROM build AS proddeps
 WORKDIR /app/.medusa/server
 RUN --mount=type=cache,target=/root/.npm \
-    if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi
+    if [ -f package-lock.json ]; then npm ci --omit=dev --legacy-peer-deps; else npm install --omit=dev --legacy-peer-deps; fi
 
 # ---- runtime ----
 FROM base AS runtime
 ARG GIT_SHA=unknown
 ENV GIT_SHA=${GIT_SHA} PORT=9000
 COPY --from=proddeps --chown=node:node /app/.medusa/server /app/.medusa/server
-# seed/scripts are run with `medusa exec` (compiled by build when under src/; copy raw as fallback)
-COPY --from=build --chown=node:node /app/seed* /app/.medusa/server/seed/
+# seed/ is compiled into .medusa/server by `medusa build`: docker compose run --rm migrate npx medusa exec ./seed/ritora.js
 WORKDIR /app/.medusa/server
 RUN mkdir -p static uploads && chown -R node:node static uploads
 USER node
