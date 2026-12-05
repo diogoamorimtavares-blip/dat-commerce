@@ -24,6 +24,24 @@ export function loadOffers(): OfferVersion[] {
   return offers
 }
 
+/** Pack shots already used by the live storefront (datsites src/sites/dr-lab/media/asset-slots.ts RITORA_ASSETS: pack-hero = 1 pouch, multipack = 5 pouches). */
+const CDN = 'https://cdn.shopify.com/s/files/1/0836/5948/9496/files'
+export const PACK_IMAGES: Record<string, string[]> = {
+  'ritora-relax': [`${CDN}/relax_1.png`, `${CDN}/relax_5.png`],
+  'ritora-metabolism': [`${CDN}/metabolism_1.png`, `${CDN}/metabolism_5.png`],
+}
+
+/** Idempotent: sets thumbnail + images on products that have none (never overwrites admin-uploaded images). Safe on already-seeded DBs. */
+export async function attachPackImages(container: any) {
+  const prod = container.resolve(Modules.PRODUCT)
+  for (const p of await prod.listProducts({}, { relations: ['images'] })) {
+    const urls = PACK_IMAGES[p.handle]
+    if (!urls || p.images?.length) continue
+    await prod.updateProducts(p.id, { thumbnail: urls[0], images: urls.map(url => ({ url })) })
+    log(`images attached: ${p.handle}`)
+  }
+}
+
 /** Products. Format is metadata (gummy today; capsules/drops/powders later) — nothing in the model assumes gummies. */
 const PRODUCTS = [
   { handle: 'ritora-relax', title: 'Ritora Relax', sku: 'RIT-RELAX-POUCH-30', format: 'gummy', servings: 30, price: 3999 },
@@ -143,6 +161,7 @@ export async function seedRitora(container: any) {
       }] },
     })
   }
+  await attachPackImages(container)
   log(`done. channel=${sc.id} publishable_key=${pk.token}`)
   return { sales_channel_id: sc.id, publishable_key: pk.token as string, regionIds }
 }

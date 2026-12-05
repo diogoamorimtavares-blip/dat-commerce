@@ -6,6 +6,7 @@
   "scripts": {
     "build": "medusa build",
     "seed": "medusa exec ./seed/ritora.ts",
+    "seed:images": "medusa exec ./seed/images.ts",
     "start": "medusa start",
     "dev": "medusa develop",
     "smoke": "tsx scripts/smoke.ts",
