@@ -8,7 +8,10 @@ HOST="ritora-staging.datops.dev"
 mkdir -p "$DC_ROOT/secrets"; chmod 700 "$DC_ROOT/secrets"
 
 # 1. wrangler + node
-command -v node >/dev/null || { apt-get update -y >/dev/null && apt-get install -y nodejs npm >/dev/null; }
+nodemajor() { node -v 2>/dev/null | sed 's/^v//;s/\..*//' || echo 0; }
+if [ "$(nodemajor)" -lt 20 ] 2>/dev/null || ! command -v node >/dev/null; then
+  curl -fsSL https://deb.nodesource.com/setup_22.x | bash - >/dev/null 2>&1 && apt-get install -y nodejs >/dev/null
+fi
 command -v wrangler >/dev/null || npm i -g wrangler@4.87.0 >/dev/null 2>&1
 chmod +x "$SF/run.sh"
 
