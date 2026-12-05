@@ -12,12 +12,12 @@ export function successUrl(sessionToken: string): string {
   return `${base}${base.includes('?') ? '&' : '?'}session_token=${encodeURIComponent(sessionToken)}`
 }
 export function airwallexEnabled() { return !!(process.env.AIRWALLEX_CLIENT_ID && process.env.AIRWALLEX_API_KEY) }
-export function enabledProviders(routing?: Routing): { id: ProviderId; seller_entity: string | null }[] {
+export function enabledProviders(routing?: Routing, testKind?: 'test' | 'controlled' | null): { id: ProviderId; seller_entity: string | null }[] {
   const on: Record<string, boolean> = {
     stripe: !!process.env.STRIPE_API_KEY,
     airwallex: airwallexEnabled(),
     paypal: !!(process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET),
-    manual_test: process.env.DR_ALLOW_MANUAL_TEST === 'true' || process.env.NODE_ENV !== 'production',
+    manual_test: process.env.DR_ALLOW_MANUAL_TEST === 'true' || process.env.NODE_ENV !== 'production' || testKind === 'test', // in production only with a valid test token
   }
   const envOrder = (process.env.DR_PAYMENT_PROVIDER_ORDER || 'stripe,airwallex,paypal').split(',').map(s => s.trim()).filter(Boolean)
   const order = routing?.order?.length ? routing.order : envOrder

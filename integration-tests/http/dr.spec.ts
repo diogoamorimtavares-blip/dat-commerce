@@ -4,6 +4,9 @@ import { seedRitora } from '../../src/lib/seed-ritora'
 import { runRenewals, getOwned, runCommand } from '../../src/lib/subscriptions'
 import { acceptPostPurchase } from '../../src/lib/post-purchase'
 import { DrError, addDays } from '../../src/lib/offers'
+import { listTestRecords, purgeTestRecords, releaseControlledOrder } from '../../src/lib/test-records'
+import { isFulfilmentExcluded } from '../../src/lib/test-mode'
+import { buildFulfilmentOrder } from '../../src/lib/shopify-bridge'
 import { saveFunnelVersion, saveOfferVersion } from '../../src/lib/funnels'
 
 jest.setTimeout(180_000)
@@ -243,6 +246,109 @@ medusaIntegrationTestRunner({
       expect(nv.version).toBe(cur.version + 1)
       expect((await api.get('/store/dr/offers/ritora-relax', hdr())).data.offer.order_bump_offer_ids).toEqual(['ritora-metabolism', 'ritora-routine'])
       await expect(saveOfferVersion(c, { ...cur, tiers: cur.tiers.map((t: any) => ({ ...t, is_default: true })) })).rejects.toMatchObject({ code: 'invalid_offer' })
+    })
+
+    it('fulfilment proof: contract-level FulfilmentOrder carries the right quantities for every tier (incl. free units) and each renewal cycle', async () => {
+      const c = getContainer(); process.env.DR_PAYMENT_ENTITY_MANUAL_TEST = 'uk'
+      const fo = async (orderId: string) => {
+        const { data } = await c.resolve('query').graph({ entity: 'order', fields: ['id', 'display_id', 'email', 'created_at', 'total', 'shipping_total', 'metadata', 'shipping_address.*', 'items.*'], filters: { id: orderId } })
+        return buildFulfilmentOrder(data[0])
+      }
+      const units = (f: any, sku?: string) => f.lines.filter((l: any) => !sku || l.sku === sku).reduce((n: number, l: any) => n + l.qty, 0)
+      // offer, tier, expected pouches per SKU (2+1 = 3 pouches, 3+2 = 5; routine = both SKUs)
+      const cases: [string, string, Record<string, number>][] = [
+        ['ritora-relax', '1x', { 'RIT-RELAX-POUCH-30': 1 }], ['ritora-relax', '2+1', { 'RIT-RELAX-POUCH-30': 3 }], ['ritora-relax', '3+2', { 'RIT-RELAX-POUCH-30': 5 }],
+        ['ritora-metabolism', '1x', { 'RIT-METAB-POUCH-30': 1 }], ['ritora-metabolism', '2+1', { 'RIT-METAB-POUCH-30': 3 }], ['ritora-metabolism', '3+2', { 'RIT-METAB-POUCH-30': 5 }],
+        ['ritora-routine', '1x', { 'RIT-RELAX-POUCH-30': 1, 'RIT-METAB-POUCH-30': 1 }], ['ritora-routine', '2+1', { 'RIT-RELAX-POUCH-30': 3, 'RIT-METAB-POUCH-30': 3 }], ['ritora-routine', '3+2', { 'RIT-RELAX-POUCH-30': 5, 'RIT-METAB-POUCH-30': 5 }],
+      ]
+      try {
+        for (const purchase of ['one_time', 'subscription'] as const) for (const [offer, tier, exp] of cases) {
+          const r = await buy({ offer, tier, purchase })
+          const f = await fo(r.complete.order_id)
+          expect({ offer, tier, purchase, ...Object.fromEntries(Object.keys(exp).map(k => [k, units(f, k)])) }).toEqual({ offer, tier, purchase, ...exp })
+          expect(units(f)).toBe(Object.values(exp).reduce((a, b) => a + b, 0))
+          expect(f.external_id).toBe(`medusa:${r.complete.order_id}`); expect(f.is_renewal).toBe(false)
+          expect(f.tags).toEqual(purchase === 'subscription' ? ['medusa', 'dr', 'subscription'] : ['medusa', 'dr'])
+          expect(f.payment.seller_entity).toBe('uk'); expect([offer, tier, purchase, f.total_minor]).toEqual([offer, tier, purchase, r.quote.total_now_minor])
+          expect(f.display_id).toMatch(/^RIT-\d+$/); expect(f.shipping_address.country_code).toBe('es')
+        }
+        // each renewal cycle is a NEW fulfilment order with the renewal quantity
+        for (const [offer, tier, exp] of cases.filter(x => x[0] !== 'ritora-routine')) {
+          const r = await buy({ offer, tier, purchase: 'subscription' }); const id = r.complete.subscription_id
+          const first = await fo(r.complete.order_id)
+          let at = addDays(new Date(), 31); const seen = new Set([first.external_id])
+          for (const idx of [1, 2]) {
+            const rep = await runRenewals(c, at); const orderId = rep.orders[rep.charged.indexOf(id)]
+            expect(orderId).toBeTruthy()
+            const f = await fo(orderId)
+            expect(seen.has(f.external_id)).toBe(false); seen.add(f.external_id)
+            expect(f.is_renewal).toBe(true); expect(f.renewal_index).toBe(idx); expect(f.tags).toEqual(['medusa', 'dr', 'subscription', `renewal-${idx}`])
+            for (const [sku, n] of Object.entries(exp)) expect(units(f, sku)).toBe(n)
+            expect(f.payment.seller_entity).toBe('uk')
+            at = addDays(at, 31)
+          }
+        }
+      } finally { delete process.env.DR_PAYMENT_ENTITY_MANUAL_TEST }
+    })
+
+    it('isolated test-order mode: token-gated manual_test in production, test=true everywhere, no fulfilment, renewals stay test, purge/release tooling', async () => {
+      const c = getContainer(); const prevEnv = process.env.NODE_ENV
+      process.env.DR_TEST_TOKEN = 'tok-test-123'
+      const T = { headers: { 'x-publishable-api-key': pk, 'x-dr-test-token': 'tok-test-123' } }
+      const body = (extra: any = {}) => ({ offer_id: 'ritora-relax', tier_id: '2+1', purchase: 'subscription', market: 'es', locale: 'es-ES', attribution: { ...attribution(), client_ip_address: '203.0.113.9', client_user_agent: 'UA/1' }, experiment, ...extra })
+      const consent = { accepted: true, text_key: 'k', shown_at: new Date().toISOString() }
+      try {
+        process.env.NODE_ENV = 'production'
+        // without the token manual_test is never offered or accepted
+        expect((await api.get('/store/dr/checkout/providers', hdr())).data.providers.map((x: any) => x.id)).not.toContain('manual_test')
+        const live = await api.post('/store/dr/checkout/sessions', body(), hdr())
+        expect(live.data.purchase_event_id).toMatch(/^[0-9a-f-]{36}$/); expect(live.data.subscribe_event_id).toBe(`${live.data.purchase_event_id}:subscribe`)
+        await api.patch(`/store/dr/checkout/sessions/${live.data.session_id}`, { email: 'live@example.com', shipping_address: addr }, hdr())
+        await expect(api.post(`/store/dr/checkout/sessions/${live.data.session_id}/payment`, { provider: 'manual_test', idempotency_key: 'x', subscription_consent: consent }, hdr())).rejects.toMatchObject({ response: { status: 403, data: { code: 'provider_unavailable' } } })
+        // wrong token is a hard 403, never a silent live session
+        await expect(api.post('/store/dr/checkout/sessions', body(), { headers: { 'x-publishable-api-key': pk, 'x-dr-test-token': 'nope' } })).rejects.toMatchObject({ response: { status: 403, data: { code: 'invalid_test_token' } } })
+        // valid token: manual_test is offered and works in production
+        expect((await api.get('/store/dr/checkout/providers', T)).data.providers.map((x: any) => x.id)).toContain('manual_test')
+        const s = await api.post('/store/dr/checkout/sessions', body(), T); const id = s.data.session_id
+        await api.patch(`/store/dr/checkout/sessions/${id}`, { email: 'tester@example.com', marketing_consent: true, shipping_address: addr }, hdr())
+        await api.post(`/store/dr/checkout/sessions/${id}/payment`, { provider: 'manual_test', idempotency_key: 'p', subscription_consent: consent }, hdr())
+        const done = await api.post(`/store/dr/checkout/sessions/${id}/complete`, { idempotency_key: 'c' }, hdr())
+        expect(done.data).toMatchObject({ status: 'completed', test: true, purchase_event_id: s.data.purchase_event_id, subscribe_event_id: s.data.subscribe_event_id })
+        const o = (await c.resolve('order').listOrders({ id: done.data.order_id }))[0]
+        expect(o.metadata.test).toBe(true); expect(o.metadata.dr.test).toBe(true); expect(isFulfilmentExcluded(o)).toBe(true)
+        const sb = await sub(done.data.subscription_id); expect(sb.test).toBe(true)
+        const evs = await until(() => (c.resolve('dr_event') as any).listDrEventLogs({ order_id: done.data.order_id }), l => l.some((e: any) => e.name === 'Order Placed'))
+        expect(evs.every((e: any) => e.payload.test === true)).toBe(true)
+        // test=true session cannot take a real provider
+        const s2 = await api.post('/store/dr/checkout/sessions', body(), T); await api.patch(`/store/dr/checkout/sessions/${s2.data.session_id}`, { email: 't2@example.com', shipping_address: addr }, hdr())
+        await expect(api.post(`/store/dr/checkout/sessions/${s2.data.session_id}/payment`, { provider: 'stripe', idempotency_key: 'p', subscription_consent: consent }, hdr())).rejects.toMatchObject({ response: { data: { code: 'test_mode_requires_manual_test' } } })
+        // renewal of a test subscription runs but stays test, and is never fulfilled
+        const rep = await runRenewals(c, addDays(new Date(), 31)); const rid = rep.orders[rep.charged.indexOf(done.data.subscription_id)]
+        const ro = (await c.resolve('order').listOrders({ id: rid }))[0]
+        expect(ro.metadata.test).toBe(true); expect(ro.metadata.dr.test).toBe(true); expect(isFulfilmentExcluded(ro)).toBe(true)
+        await wait(1500)
+        expect((await c.resolve('order').listOrders({ id: done.data.order_id }))[0].metadata.bridge).toBeUndefined()
+        expect((await c.resolve('order').listOrders({ id: rid }))[0].metadata.bridge).toBeUndefined()
+        // controlled_test (token + real=1): normal order flagged controlled_test, held from fulfilment until released
+        process.env.NODE_ENV = prevEnv // no real provider keys in the suite: use manual_test for the mechanics
+        const cs = await api.post('/store/dr/checkout/sessions?real=1', body({ purchase: 'one_time' }), T); const cid = cs.data.session_id
+        await api.patch(`/store/dr/checkout/sessions/${cid}`, { email: 'ctl@example.com', shipping_address: addr }, hdr())
+        await api.post(`/store/dr/checkout/sessions/${cid}/payment`, { provider: 'manual_test', idempotency_key: 'p' }, hdr())
+        const cd = await api.post(`/store/dr/checkout/sessions/${cid}/complete`, { idempotency_key: 'c' }, hdr())
+        expect(cd.data.controlled_test).toBe(true); expect(cd.data.test).toBeUndefined()
+        let co = (await c.resolve('order').listOrders({ id: cd.data.order_id }))[0]
+        expect(co.metadata.controlled_test).toBe(true); expect(isFulfilmentExcluded(co)).toBe(true)
+        await wait(1000); expect((await c.resolve('order').listOrders({ id: cd.data.order_id }))[0].metadata.bridge).toBeUndefined()
+        await releaseControlledOrder(c, cd.data.order_id)
+        co = (await c.resolve('order').listOrders({ id: cd.data.order_id }))[0]; expect(isFulfilmentExcluded(co)).toBe(false); expect(co.metadata.bridge.status).toBe('dry_run')
+        await expect(releaseControlledOrder(c, done.data.order_id)).rejects.toThrow(/never be released/)
+        // purge: test=true records go, controlled stays unless explicitly included
+        const before = await listTestRecords(c); expect(before.orders.length).toBeGreaterThanOrEqual(3)
+        const del = await purgeTestRecords(c); expect(del.orders).toBeGreaterThanOrEqual(2); expect(del.subscriptions).toBeGreaterThanOrEqual(1)
+        const after = await listTestRecords(c); expect(after.orders.every((x: any) => x.metadata.controlled_test && !x.metadata.test)).toBe(true); expect(after.orders.map((x: any) => x.id)).toContain(cd.data.order_id)
+        expect((await purgeTestRecords(c, { includeControlled: true })).orders).toBeGreaterThanOrEqual(1)
+        expect((await listTestRecords(c)).orders).toHaveLength(0)
+      } finally { process.env.NODE_ENV = prevEnv; delete process.env.DR_TEST_TOKEN }
     })
 
     it('post-purchase one-click accept charges the saved method once', async () => {

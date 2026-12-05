@@ -17,7 +17,13 @@ export type GetOfferResponse = { offer: OfferVersion }
 export type ListOffersResponse = { offers: OfferVersion[] }
 
 // POST /store/dr/checkout/sessions
+/** Isolated test-order mode. The BFF forwards the operator's token (also accepted as header `x-dr-test-token`; `real` also as `?real=1`).
+ *  Valid token, real=false → test=true orders (manual_test payment, even in production). Valid token, real=true → real payment, controlled_test=true.
+ *  An invalid/absent token is ignored for `real`/`test` purposes only if omitted; a WRONG token is rejected 403. */
+export interface TestModeFlag { token: string; real?: boolean }
+
 export interface CreateSessionRequest {
+  test?: TestModeFlag
   /** Optional funnel (contracts/funnel.ts): its bump / post-purchase lists and payment routing apply to this session. */
   funnel_id?: string
   offer_id: string
@@ -30,7 +36,14 @@ export interface CreateSessionRequest {
   attribution: AttributionRecord
   experiment: ExperimentContext
 }
-export interface CreateSessionResponse { session_id: string /* = Medusa cart id */; quote: Quote }
+export interface CreateSessionResponse {
+  session_id: string /* = Medusa cart id */
+  quote: Quote
+  /** Meta event_id for the browser Purchase pixel — the server CAPI Purchase uses the same id (dedup). */
+  purchase_event_id: string
+  /** Meta event_id for the browser Subscribe pixel (subscription purchases only). */
+  subscribe_event_id?: string
+}
 
 // PATCH /store/dr/checkout/sessions/:id  (change tier / purchase type / bumps / address / email)
 export interface UpdateSessionRequest {
@@ -76,6 +89,7 @@ export interface Quote {
 
 // POST /store/dr/checkout/sessions/:id/payment
 export interface InitPaymentRequest {
+  test?: TestModeFlag
   provider: PaymentProviderId
   idempotency_key: string
   subscription_consent?: { accepted: true; text_key: string; shown_at: string } // REQUIRED when purchase = subscription
@@ -104,6 +118,9 @@ export interface CompleteResponse {
   next_action_url?: string
   /** Where the storefront sends the buyer after success: DR_CHECKOUT_SUCCESS_URL + `?session_token=<session_id>` (same token the BFF already holds). */
   success_url?: string
+  purchase_event_id?: string      // same value as on CreateSessionResponse
+  subscribe_event_id?: string
+  test?: boolean; controlled_test?: boolean
   error_code?: string
 }
 

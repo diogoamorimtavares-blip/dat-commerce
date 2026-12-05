@@ -31,6 +31,18 @@ export const PACK_IMAGES: Record<string, string[]> = {
   'ritora-metabolism': [`${CDN}/metabolism_1.png`, `${CDN}/metabolism_5.png`],
 }
 
+/** EUR prices (incl. shipping options) are VAT-INCLUSIVE, like the product lines. Without this the 3.90 shipping gets VAT added on top
+ *  (found by the fulfilment proof: order total 44.28 vs quoted 43.89). Idempotent; also self-heals via createSession. */
+let taxInclusiveDone = false
+export async function ensureTaxInclusivePrices(container: any) {
+  if (taxInclusiveDone) return
+  const pricing = container.resolve(Modules.PRICING)
+  const have = await pricing.listPricePreferences({ attribute: 'currency_code', value: 'eur' })
+  if (!have.length) await pricing.createPricePreferences({ attribute: 'currency_code', value: 'eur', is_tax_inclusive: true })
+  else if (!have[0].is_tax_inclusive) await pricing.updatePricePreferences(have[0].id, { is_tax_inclusive: true })
+  taxInclusiveDone = true
+}
+
 /** Idempotent: sets thumbnail + images on products that have none (never overwrites admin-uploaded images). Safe on already-seeded DBs. */
 export async function attachPackImages(container: any) {
   const prod = container.resolve(Modules.PRODUCT)
@@ -162,6 +174,7 @@ export async function seedRitora(container: any) {
     })
   }
   await attachPackImages(container)
+  await ensureTaxInclusivePrices(container)
   log(`done. channel=${sc.id} publishable_key=${pk.token}`)
   return { sales_channel_id: sc.id, publishable_key: pk.token as string, regionIds }
 }

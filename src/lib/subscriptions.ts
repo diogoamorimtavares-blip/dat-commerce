@@ -40,7 +40,7 @@ export async function createSubscriptionFromOrder(container: any, p: { order: an
     payment_provider: p.dr.payment_provider, payment_method_ref: vault.ref, provider_customer_ref: vault.customer ?? null,
     shipping_address: pickAddress(a), origin_order_id: p.order.id,
     attribution_id: p.dr.attribution?.attribution_id ?? null, attribution: p.dr.attribution ?? null, experiment: p.dr.experiment ?? null,
-    seller_entity: p.dr.seller_entity ?? sellerEntity(p.dr.payment_provider), marketing_consent: !!p.dr.marketing_consent, consent: p.dr.subscription_consent ?? null,
+    seller_entity: p.dr.seller_entity ?? sellerEntity(p.dr.payment_provider), test: !!p.dr.test, controlled_test: !!p.dr.controlled_test, marketing_consent: !!p.dr.marketing_consent, consent: p.dr.subscription_consent ?? null,
   })
 }
 
@@ -225,7 +225,7 @@ export function saveOffersFor(sub: any, reason?: CancelReason): SaveOffer[] {
 async function lifecycle(container: any, sub: any, name: any, extra: object = {}) {
   return emitLifecycle(container, {
     name, market: sub.market, locale: sub.locale, customer: { id: sub.customer_id, email: sub.email, marketing_consent: !!sub.marketing_consent },
-    subscription_id: sub.id, order_id: sub.origin_order_id, attribution_id: sub.attribution_id ?? undefined, currency: 'EUR', ...extra,
+    subscription_id: sub.id, order_id: sub.origin_order_id, attribution_id: sub.attribution_id ?? undefined, currency: 'EUR', ...(sub.test ? { test: true } : {}), ...(sub.controlled_test ? { controlled_test: true } : {}), ...extra,
     event_id: `${sub.id}:${name}:${randomUUID()}`,
   } as any)
 }
@@ -311,9 +311,10 @@ export async function createRenewalOrder(container: any, sub: any, idx: number, 
     brand: DEFAULT_BRAND, display_id: brandDisplayId(order.display_id), is_renewal: true, renewal_index: idx, subscription_id: sub.id, finalized: true,
     offer: { offer_id: sub.offer_id, version: sub.offer_version, tier_id: sub.tier_id, purchase: 'subscription' }, market: sub.market, locale: sub.locale,
     attribution_id: sub.attribution_id, attribution: sub.attribution, experiment: sub.experiment, payment_provider: sub.payment_provider, seller_entity: sub.seller_entity ?? sellerEntity(sub.payment_provider), payment_reference: reference,
-    total_minor: total, tax_included_minor: vatIncluded(total, vatRate(sub.market)), paid_at: now.toISOString(), ...metaExtra,
+    total_minor: total, tax_included_minor: vatIncluded(total, vatRate(sub.market)), paid_at: now.toISOString(), ...(sub.test ? { test: true } : {}), ...(sub.controlled_test ? { controlled_test: true } : {}), ...metaExtra,
   }
-  await container.resolve(Modules.ORDER).updateOrders(order.id, { metadata: { dr: meta } })
+  // flags also top-level on the order (cheap purge/list + fulfilment guard); renewals of test subscriptions stay test
+  await container.resolve(Modules.ORDER).updateOrders(order.id, { metadata: { ...(sub.test ? { test: true } : {}), ...(sub.controlled_test ? { controlled_test: true } : {}), dr: meta } })
   return { ...order, metadata: { dr: meta } }
 }
 
