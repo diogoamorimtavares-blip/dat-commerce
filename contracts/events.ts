@@ -1,0 +1,31 @@
+/**
+ * Lifecycle events — emitted by Medusa (owner: Commerce) on its event bus,
+ * fanned out by subscribers to: Klaviyo (owner: Retention), Meta CAPI +
+ * warehouse (owner: Growth/analytics inside Commerce repo `src/subscribers/analytics`).
+ * `event_id` is stable and shared with the browser pixel for dedup.
+ */
+export type LifecycleEventName =
+  | 'Checkout Started' | 'Checkout Abandoned' | 'Order Placed' | 'Order Fulfilled' | 'Order Refunded'
+  | 'Subscription Started' | 'Renewal Upcoming' | 'Renewal Succeeded' | 'Payment Failed' | 'Payment Recovered'
+  | 'Subscription Skipped' | 'Subscription Paused' | 'Subscription Resumed' | 'Subscription Cancelled'
+  | 'Subscription Reactivated' | 'Product Swapped' | 'Save Offer Accepted' | 'Post Purchase Accepted'
+
+export interface LifecycleEvent {
+  event_id: string                 // uuid; Order Placed reuses the checkout's purchase event_id
+  name: LifecycleEventName
+  occurred_at: string
+  brand: 'ritora'
+  market: 'es' | 'fr'
+  locale: string
+  customer: { id: string; email: string; marketing_consent: boolean; first_name?: string }
+  order_id?: string
+  subscription_id?: string
+  value_minor?: number
+  currency?: 'EUR'
+  items?: { sku: string; qty: number; unit_minor: number }[]
+  offer?: { offer_id: string; version: number; tier_id: string; purchase: 'subscription' | 'one_time' }
+  renewal_index?: number           // 0 = first order, 1 = first renewal …
+  failure?: { code: string; attempt: number; involuntary: true }
+  cancel_reason?: string
+  attribution_id?: string
+}

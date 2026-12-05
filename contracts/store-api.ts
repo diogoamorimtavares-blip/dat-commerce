@@ -1,0 +1,99 @@
+/**
+ * DR Store API — custom Medusa routes under /store/dr/* (owner: Commerce
+ * stream). Called ONLY server-side by the datsites BFF (`/api/dr/checkout/*`),
+ * with the brand's publishable key (x-publishable-api-key). Both checkout
+ * presentations (standard "Shopify-style" and mobile DR one-page) use the SAME
+ * calls — presentation never forks money logic.
+ */
+import type { MarketKey, OfferVersion } from './offer'
+import type { AttributionRecord, ExperimentContext } from './attribution'
+
+export type PurchaseType = 'subscription' | 'one_time'
+export type PaymentProviderId = 'stripe' | 'paypal' | 'manual_test'
+
+// GET /store/dr/offers/:offer_id?market=es  → resolved current version
+export type GetOfferResponse = { offer: OfferVersion }
+
+// POST /store/dr/checkout/sessions
+export interface CreateSessionRequest {
+  offer_id: string
+  offer_version?: number          // omitted → current approved/provisional
+  tier_id: string
+  purchase: PurchaseType
+  market: MarketKey
+  locale: 'es-ES' | 'fr-FR' | 'en'
+  order_bump_offer_ids?: string[]
+  attribution: AttributionRecord
+  experiment: ExperimentContext
+}
+export interface CreateSessionResponse { session_id: string /* = Medusa cart id */; quote: Quote }
+
+// PATCH /store/dr/checkout/sessions/:id  (change tier / purchase type / bumps / address / email)
+export interface UpdateSessionRequest {
+  tier_id?: string
+  purchase?: PurchaseType
+  order_bump_offer_ids?: string[]
+  email?: string
+  marketing_consent?: boolean     // separate from order communications
+  shipping_address?: Address
+  shipping_option_id?: string
+}
+
+export interface Address {
+  first_name: string; last_name: string; address_1: string; address_2?: string
+  city: string; postal_code: string; province?: string; country_code: 'es' | 'fr'; phone?: string
+}
+
+export interface QuoteLine { sku: string; title: string; qty: number; unit_minor: number; total_minor: number; is_gift: boolean }
+
+/** Everything the UI must show next to EVERY pay button (express or manual). */
+export interface Quote {
+  currency: 'EUR'
+  lines: QuoteLine[]
+  subtotal_minor: number
+  discount_minor: number
+  shipping_minor: number
+  tax_included_minor: number      // VAT included in prices (B2C)
+  total_now_minor: number         // charged today
+  offer: { offer_id: string; version: number; tier_id: string; purchase: PurchaseType }
+  next_payment: null | {          // null for one-time
+    amount_minor: number
+    date: string                  // ISO date of first renewal
+    cadence_days: number
+    units: number
+    items: { sku: string; qty: number }[]
+  }
+  consent_text_key: string        // i18n key of the affirmative subscription consent shown at the button
+  shipping_options: { id: string; label: string; amount_minor: number }[]
+}
+
+// POST /store/dr/checkout/sessions/:id/payment
+export interface InitPaymentRequest {
+  provider: PaymentProviderId
+  idempotency_key: string
+  subscription_consent?: { accepted: true; text_key: string; shown_at: string } // REQUIRED when purchase = subscription
+}
+export interface InitPaymentResponse {
+  provider: PaymentProviderId
+  /** Stripe: PaymentIntent client_secret (setup_future_usage=off_session when subscription) */
+  client_secret?: string
+  /** PayPal: order id (vaulted when subscription) */
+  paypal_order_id?: string
+  publishable_key?: string
+  quote: Quote                    // re-quoted server-side; UI must re-render if changed
+}
+
+// POST /store/dr/checkout/sessions/:id/complete
+export interface CompleteRequest { idempotency_key: string }
+export interface CompleteResponse {
+  status: 'completed' | 'requires_action' | 'failed'
+  order_id?: string
+  order_display_id?: string       // brand-namespaced, e.g. RIT-10023
+  subscription_id?: string
+  next_action_url?: string
+  error_code?: string
+}
+
+// POST /store/dr/post-purchase/:order_id/accept  { offer_id, tier_id, idempotency_key }
+// one-click: charges the saved method off-session, appends to the same fulfilment where possible.
+export interface PostPurchaseAcceptRequest { offer_id: string; tier_id: string; idempotency_key: string }

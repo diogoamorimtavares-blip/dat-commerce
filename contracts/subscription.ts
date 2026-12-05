@@ -1,0 +1,64 @@
+/**
+ * Subscriptions — Medusa custom module `dr_subscription` (owner: Commerce).
+ * Portal UI (owner: Retention, datsites) calls /store/dr/subscriptions/* via
+ * the BFF with a customer session (magic link issued by Medusa auth).
+ * Legacy Shopify/Appstle subscribers are NOT migrated (TuttiBear + existing
+ * Ritora subscribers stay where they are).
+ */
+export type SubscriptionStatus = 'active' | 'paused' | 'past_due' | 'cancelled' | 'expired'
+
+export interface Subscription {
+  id: string
+  brand: 'ritora'
+  customer_id: string
+  status: SubscriptionStatus
+  offer_id: string
+  offer_version: number
+  tier_id: string
+  items: { sku: string; qty: number }[]
+  renewal_price_minor: number
+  shipping_minor: number
+  currency: 'EUR'
+  cadence_days: number
+  next_charge_at: string | null   // ISO
+  paused_until: string | null
+  payment_provider: 'stripe' | 'paypal' | 'manual_test'
+  payment_method_ref: string      // provider vault token / pm_… — never a PAN
+  shipping_address_id: string
+  origin_order_id: string
+  attribution_id: string          // carried to every renewal
+  failed_attempts: number
+  created_at: string
+  cancelled_at: string | null
+  cancel_reason: CancelReason | null
+}
+
+export type CancelReason =
+  | 'too_much_product' | 'too_expensive' | 'no_results' | 'taste_or_format'
+  | 'side_effect' | 'moving_or_travel' | 'other'
+
+export type SubscriptionCommand =
+  | { type: 'skip_next' }
+  | { type: 'pause'; until: string }                      // ISO date, max 90 days
+  | { type: 'resume' }
+  | { type: 'reschedule'; next_charge_at: string }
+  | { type: 'change_cadence'; cadence_days: number }       // validated against supply
+  | { type: 'swap'; items: { sku: string; qty: number }[] }
+  | { type: 'update_address'; address_id: string }
+  | { type: 'update_payment_method'; provider_setup_ref: string } // from a provider-hosted SetupIntent / PayPal vault
+  | { type: 'cancel'; reason: CancelReason; comment?: string }
+  | { type: 'accept_save_offer'; save_offer_id: string }
+
+// GET  /store/dr/subscriptions                         → Subscription[]
+// POST /store/dr/subscriptions/:id/commands            body: SubscriptionCommand, header Idempotency-Key
+// GET  /store/dr/subscriptions/:id/save-offers?reason= → SaveOffer[]
+// POST /store/dr/subscriptions/:id/payment-method/setup → { provider, client_secret | approval_url }
+export interface SaveOffer {
+  save_offer_id: string
+  kind: 'skip' | 'pause' | 'delay_30' | 'slower_cadence' | 'discount_next' | 'swap_product'
+  discount_percent?: number       // configured, never urgency
+}
+
+/** Renewal job (Medusa scheduled job, worker mode). Dunning: retry +1d, +3d, +7d then past_due → cancelled after 14d. */
+export const DUNNING_RETRY_DAYS = [1, 3, 7] as const
+export const RENEWAL_REMINDER_DAYS_BEFORE = 7
