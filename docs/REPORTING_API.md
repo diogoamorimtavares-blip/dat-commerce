@@ -264,7 +264,7 @@ next version with:
 
 ```bash
 docker compose -p dc-staging exec server npx medusa exec ./scripts/reporting-costs.js            # dry run: prints the plan
-docker compose -p dc-staging exec server npx medusa exec ./scripts/reporting-costs.js --apply    # writes the next version
+docker compose -p dc-staging exec server npx medusa exec ./scripts/reporting-costs.js apply       # writes the next version (positional: medusa exec rejects --apply)
 ```
 
 It is effective from 2026-01-01 (it reprices the history the placeholder priced) and refuses to run over an
