@@ -10,6 +10,7 @@ import type {
   Address, CheckoutPresentation, CheckoutSessionState, CompleteResponse, CreateSessionRequest, CreateSessionResponse, GetSessionResponse, InitPaymentRequest, InitPaymentResponse, Quote, QuoteLine, UpdateSessionRequest, UpdateSessionResponse,
 } from '../../contracts/store-api'
 import type { SubscriptionLine } from '../../contracts/subscription'
+import { lineTitle, nameLocale, offerTitle, type NameLocale } from '../../contracts/naming'
 import { bonusesFor, linesTotal, recurringLines, resolveAddons, unitsOf } from './addons'
 import { holdExpiry, isLapsed, placeHold, extendHold, releaseHold, type CartHold } from './reservation'
 import { safeEqual } from './safe-equal'
@@ -119,18 +120,22 @@ async function buildLines(container: any, offer: OfferVersion, tier_id: string, 
   return { terms, lines: [...main, ...addonLines, ...bumpLines], shipping_minor: shipping, recurring, gifts: bonusesFor(offer, tier_id) }
 }
 
-const cartItem = (l: DrLine, variantId: string) => ({
-  variant_id: variantId, quantity: l.qty, unit_price: toMajor(l.unit_minor), is_tax_inclusive: true,
+/** Cart line; `title` is the customer-facing localized name (contracts/naming.ts) — Medusa copies it onto the order line. */
+const cartItem = (l: DrLine, variantId: string, locale: NameLocale) => ({
+  variant_id: variantId, title: lineTitle(l, locale), quantity: l.qty, unit_price: toMajor(l.unit_minor), is_tax_inclusive: true,
   ...(SERVICE_SKUS.includes(l.sku) ? { requires_shipping: false } : {}),
   metadata: { sku: l.sku, bump: l.bump, kind: l.kind, recurring: l.recurring, ...(l.addon_id ? { addon_id: l.addon_id } : {}) },
 })
 
-/** First-order bonus as a quote line (digital guide: no SKU, no cart line — recorded on the order snapshot). */
-export const giftLine = (b: OfferBonus): QuoteLine => ({ sku: b.sku ?? `bonus:${b.bonus_id}`, title: b.bonus_id, qty: 1, unit_minor: 0, total_minor: 0, is_gift: true, kind: 'gift', bonus_id: b.bonus_id, recurring: false })
+/** `{ title }` for an offer with a customer-facing name (spread into offer refs), else nothing. */
+export const titleOf = (offerId: string, locale: NameLocale) => { const t = offerTitle(offerId, locale); return t ? { title: t } : {} }
 
-/** Recurring lines → next_payment items (title from the cart / variant titles). */
-export const nextPaymentItems = (rec: SubscriptionLine[], titles: Record<string, string>) =>
-  rec.map(l => ({ sku: l.sku, qty: l.qty, title: titles[l.sku] ?? l.sku, unit_minor: Math.round(l.renewal_price_minor / l.qty), total_minor: l.renewal_price_minor, kind: l.kind, ...(l.addon_id ? { addon_id: l.addon_id } : {}) }))
+/** First-order bonus as a quote line (digital guide: no SKU, no cart line — recorded on the order snapshot). */
+export const giftLine = (b: OfferBonus, locale: NameLocale = 'en'): QuoteLine => ({ sku: b.sku ?? `bonus:${b.bonus_id}`, title: lineTitle({ sku: b.sku ?? `bonus:${b.bonus_id}`, bonus_id: b.bonus_id, kind: 'gift' }, locale, b.bonus_id), qty: 1, unit_minor: 0, total_minor: 0, is_gift: true, kind: 'gift', bonus_id: b.bonus_id, recurring: false })
+
+/** Recurring lines → next_payment items (customer-facing localized names; Medusa titles only as a fallback). */
+export const nextPaymentItems = (rec: SubscriptionLine[], titles: Record<string, string>, locale: NameLocale = 'en') =>
+  rec.map(l => ({ sku: l.sku, qty: l.qty, title: lineTitle(l, locale, titles[l.sku]), unit_minor: Math.round(l.renewal_price_minor / l.qty), total_minor: l.renewal_price_minor, kind: l.kind, ...(l.addon_id ? { addon_id: l.addon_id } : {}) }))
 
 /**
  * The quote. `hold`: 'check' (default) releases a lapsed hold and re-prices from the current offer version; 'slide' also
@@ -145,9 +150,10 @@ export async function buildQuote(container: any, cartId: string, hold: 'check' |
   const { terms, lines, shipping_minor, recurring, gifts } = await buildLines(container, offer, dr.tier_id, dr.purchase, dr.bumps, dr.funnel_id, dr.addon_ids)
   const titles: Record<string, string> = {}
   for (const it of cart.items ?? []) titles[it.variant_sku ?? it.metadata?.sku] = it.product_title ?? it.title
-  const qlines: QuoteLine[] = lines.map(l => ({ sku: l.sku, title: titles[l.sku] ?? l.sku, qty: l.qty, unit_minor: l.unit_minor, total_minor: l.qty * l.unit_minor, is_gift: false, kind: l.kind,
+  const loc = nameLocale(dr.locale, dr.market)
+  const qlines: QuoteLine[] = lines.map(l => ({ sku: l.sku, title: lineTitle(l, loc, titles[l.sku]), qty: l.qty, unit_minor: l.unit_minor, total_minor: l.qty * l.unit_minor, is_gift: false, kind: l.kind,
     ...(l.addon_id ? { addon_id: l.addon_id } : {}), ...(l.compare_at_minor ? { compare_at_minor: l.compare_at_minor } : {}), recurring: l.recurring }))
-  qlines.push(...gifts.map(giftLine))
+  qlines.push(...gifts.map(b => giftLine(b, loc)))
   const subtotal = qlines.reduce((n, l) => n + l.total_minor, 0)
   const promos = await cartPromotions(container, cart)
   const total = Math.max(0, subtotal + shipping_minor - promos.discount_minor)
@@ -161,7 +167,7 @@ export async function buildQuote(container: any, cartId: string, hold: 'check' |
       date: addDays(new Date(), terms.renewal.cadence_days).toISOString().slice(0, 10),
       cadence_days: terms.renewal.cadence_days,
       units: unitsOf(recurring),
-      items: nextPaymentItems(recurring, titles),
+      items: nextPaymentItems(recurring, titles, loc),
     }
   }
   const live = !cart.completed_at && !dr.order_id && dr.hold && !isLapsed(dr.hold)
@@ -169,7 +175,7 @@ export async function buildQuote(container: any, cartId: string, hold: 'check' |
     currency: 'EUR', lines: qlines, subtotal_minor: subtotal, discount_minor: promos.discount_minor, shipping_minor,
     promo_code: dr.promo_code ?? null, promotions: promos.quote,
     tax_included_minor: vatIncluded(total, vatRate(dr.market)), total_now_minor: total,
-    offer: { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase },
+    offer: { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase, ...titleOf(dr.offer_id, loc) },
     next_payment, consent_text_key: dr.purchase === 'subscription' ? `consent.subscription.${dr.market}` : '',
     shipping_options: await shippingChoices(container, cartId, shipping_minor),
     reservation: live ? { expires_at: dr.hold!.expires_at } : null,
@@ -186,8 +192,9 @@ const saveDr = async (container: any, cartId: string, patch: Partial<DrCartMeta>
 /** Replace the cart's lines (+ shipping) with `lines`; payment must be re-initialised afterwards. */
 async function replaceItems(container: any, cart: any, lines: DrLine[], shipping_minor: number) {
   const vmap = await variantIdsBySku(container, [...new Set(lines.map(l => l.sku))])
+  const loc = nameLocale(cart.metadata?.dr?.locale, cart.metadata?.dr?.market)
   if (cart.items?.length) await deleteLineItemsWorkflow(container).run({ input: { cart_id: cart.id, ids: cart.items.map((i: any) => i.id) } })
-  await addToCartWorkflow(container).run({ input: { cart_id: cart.id, items: lines.map(l => cartItem(l, vmap[l.sku])) } as any })
+  await addToCartWorkflow(container).run({ input: { cart_id: cart.id, items: lines.map(l => cartItem(l, vmap[l.sku], loc)) } as any })
   await applyShipping(container, cart.id, shipping_minor)
 }
 
@@ -339,7 +346,7 @@ export async function createSession(container: any, req: CreateSessionRequest, s
   const { result: cart } = await createCartWorkflow(container).run({
     input: {
       region_id: await regionIdFor(container, req.market), sales_channel_id: await salesChannelId(container, scId), currency_code: 'eur',
-      items: lines.map(l => cartItem(l, vmap[l.sku])),
+      items: lines.map(l => cartItem(l, vmap[l.sku], nameLocale(req.locale, req.market))),
       metadata: { dr: meta },
     } as any,
   })
@@ -616,21 +623,22 @@ export async function finalizeOrder(container: any, orderId: string, idempotency
       subscription_id: snapshot.subscription_id ?? null, seller_entity: snapshot.seller_entity ?? null, test: !!dr.test, controlled_test: !!dr.controlled_test, kind_detail: 'first_order',
     })
     await container.resolve(Modules.CART).updateCarts(cartId, { metadata: { ...cart.metadata, dr: { ...dr, order_id: orderId, hold: null } } })
+    const loc = nameLocale(dr.locale, dr.market)
     const customer = { id: order.customer_id ?? '', email: order.email, marketing_consent: !!dr.marketing_consent, first_name: order.shipping_address?.first_name, last_name: order.shipping_address?.last_name, phone: order.shipping_address?.phone ?? undefined, postal_code: order.shipping_address?.postal_code, city: order.shipping_address?.city, country_code: order.shipping_address?.country_code }
     // every line of the order (pack + add-ons + legacy bumps) + the first-order gifts, so Klaviyo matches the order
     const items = [
-      ...(order.items ?? []).map((i: any) => ({ sku: i.variant_sku, qty: Number(i.quantity), unit_minor: Math.round(Number(i.unit_price) * 100), title: i.product_title ?? i.title,
+      ...(order.items ?? []).map((i: any) => ({ sku: i.variant_sku, qty: Number(i.quantity), unit_minor: Math.round(Number(i.unit_price) * 100), title: lineTitle({ sku: i.variant_sku, qty: Number(i.quantity), kind: i.metadata?.kind, addon_id: i.metadata?.addon_id }, loc, i.title ?? i.product_title),
         kind: i.metadata?.kind ?? 'pack', ...(i.metadata?.addon_id ? { addon_id: i.metadata.addon_id } : {}), recurring: !!i.metadata?.recurring })),
-      ...gifts.map(b => ({ sku: b.sku ?? `bonus:${b.bonus_id}`, qty: 1, unit_minor: 0, title: b.bonus_id, kind: 'gift' as const, recurring: false })),
+      ...gifts.map(b => ({ sku: b.sku ?? `bonus:${b.bonus_id}`, qty: 1, unit_minor: 0, title: giftLine(b, loc).title, kind: 'gift' as const, recurring: false })),
     ]
     const recurringMeta = recurringTotal !== null ? { recurring_total_minor: recurringTotal, cadence_days: terms.renewal!.cadence_days } : {}
     // CAPI context: client ip/ua come from x-client-ip / x-client-ua on create-session (fallback: attribution.client_*); source url = the checkout URL, not the landing path
     const capiAttribution = dr.attribution ? { ...dr.attribution, client_ip_address: dr.client_ip ?? dr.attribution.client_ip_address, client_user_agent: dr.client_ua ?? dr.attribution.client_user_agent } : dr.attribution
     const sourceUrl = dr.checkout_url ?? process.env.DR_CHECKOUT_URL ?? 'https://ritora.shop/checkout'
-    const base = { ...flagsOf(dr.test ? 'test' : dr.controlled_test ? 'controlled' : null), market: dr.market, locale: dr.locale, customer, order_id: orderId, currency: 'EUR' as const, attribution_id: dr.attribution?.attribution_id, offer: snapshot.offer && { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase } }
+    const base = { ...flagsOf(dr.test ? 'test' : dr.controlled_test ? 'controlled' : null), market: dr.market, locale: dr.locale, customer, order_id: orderId, currency: 'EUR' as const, attribution_id: dr.attribution?.attribution_id, offer: snapshot.offer && { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase, ...titleOf(dr.offer_id, loc) } }
     await emitLifecycle(container, { ...base, name: 'Order Placed', event_id: purchaseEventId(orderId), value_minor: chargedMinor, ...(snapshot.promo_code || snapshot.promotions.length ? { discount_minor: orderDiscount, promo_codes: snapshot.promotions.map((p: any) => p.code) } : {}), items, ...recurringMeta, renewal_index: 0, attribution: capiAttribution, experiment: dr.experiment, event_source_url: sourceUrl } as any)
     if (sub) await emitLifecycle(container, { ...base, name: 'Subscription Started', event_id: subscribeEventId(orderId), subscription_id: sub.id, value_minor: recurringTotal!, ...recurringMeta,
-      items: recurring.map(l => ({ sku: l.sku, qty: l.qty, unit_minor: Math.round(l.renewal_price_minor / l.qty), kind: l.kind, ...(l.addon_id ? { addon_id: l.addon_id } : {}), recurring: true })), attribution: capiAttribution, event_source_url: sourceUrl })
+      items: recurring.map(l => ({ sku: l.sku, qty: l.qty, unit_minor: Math.round(l.renewal_price_minor / l.qty), title: lineTitle(l, loc), kind: l.kind, ...(l.addon_id ? { addon_id: l.addon_id } : {}), recurring: true })), attribution: capiAttribution, event_source_url: sourceUrl })
     return snapshot
   })
 }

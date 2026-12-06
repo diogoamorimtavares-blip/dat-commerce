@@ -14,10 +14,12 @@ export interface SubscriptionLine {
   renewal_price_minor: number     // this line's total per renewal (qty included)
   kind: 'pack' | 'addon'
   addon_id?: string
+  /** API output only (never stored): customer-facing localized name (contracts/naming.ts lineTitle). */
+  title?: string
 }
 
 /** An add-on the customer can add to an active subscription from the portal (from the next renewal). */
-export interface AvailableAddon { addon_id: string; kind: 'product' | 'protection'; sku: string; qty: number; renewal_price_minor: number }
+export interface AvailableAddon { addon_id: string; kind: 'product' | 'protection'; sku: string; qty: number; renewal_price_minor: number; title?: string }
 
 export interface Subscription {
   id: string
@@ -27,6 +29,8 @@ export interface Subscription {
   offer_id: string
   offer_version: number
   tier_id: string
+  /** Customer-facing offer name ("Ritora [01] Vesper", "The Two-Sided Day"), localized by the subscription locale. */
+  title?: string
   items: { sku: string; qty: number }[]   // the PACK only (unchanged meaning)
   renewal_price_minor: number              // the PACK renewal price only (unchanged meaning)
   /** Every recurring line: the pack + recurring add-ons. Records created before 2026-12-06 have no stored lines; the API derives

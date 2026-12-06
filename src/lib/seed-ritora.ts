@@ -9,6 +9,7 @@ import {
 } from '@medusajs/medusa/core-flows'
 import { validateOffer, type OfferVersion } from '../../contracts/offer'
 import { validateFunnel, type FunnelVersion } from '../../contracts/funnel'
+import { CATALOGUE_TITLES } from '../../contracts/naming'
 import { BRANDS, vatRate } from './brand'
 import { needsImages, packImages } from './product-images'
 
@@ -55,15 +56,43 @@ export async function attachPackImages(container: any) {
 
 /** Products. Format is metadata (gummy today; capsules/drops/powders later) — nothing in the model assumes gummies. */
 const PRODUCTS = [
-  { handle: 'ritora-relax', title: 'Ritora Relax', sku: 'RIT-RELAX-POUCH-30', format: 'gummy', servings: 30, price: 3999 },
-  { handle: 'ritora-metabolism', title: 'Ritora Metabolism', sku: 'RIT-METAB-POUCH-30', format: 'gummy', servings: 30, price: 3999 },
+  { handle: 'ritora-relax', title: CATALOGUE_TITLES['ritora-relax'].title, sku: 'RIT-RELAX-POUCH-30', format: 'gummy', servings: 30, price: 3999 },
+  { handle: 'ritora-metabolism', title: CATALOGUE_TITLES['ritora-metabolism'].title, sku: 'RIT-METAB-POUCH-30', format: 'gummy', servings: 30, price: 3999 },
 ]
 
 /** Service products (2026-12-06): real variants priced on the order, NOT inventory-managed and never shipped to Supply
- *  (contracts/offer.ts SERVICE_SKUS). Created when missing (idempotent), never modified afterwards. */
+ *  (contracts/offer.ts SERVICE_SKUS). Created when missing (idempotent); afterwards only the customer-facing title is kept current. */
 const SERVICE_PRODUCTS = [
-  { handle: 'ritora-shipping-protection', title: 'Ritora Shipping Protection', sku: 'RIT-SHIP-PROTECT', price: 495 },
+  { handle: 'ritora-shipping-protection', title: CATALOGUE_TITLES['ritora-shipping-protection'].title, sku: 'RIT-SHIP-PROTECT', price: 495 },
 ]
+
+/**
+ * Customer-facing catalogue names (brand spec 2026-12-06, contracts/naming.ts CATALOGUE_TITLES) for products that already exist:
+ * the patch each product needs (title + metadata.title_i18n), or nothing when it is current. Pure; handles, SKUs, variants,
+ * prices and every other field are never touched, so existing subscriptions and orders are unaffected.
+ */
+export function catalogueTitlePatches(products: { id: string; handle: string; title?: string | null; metadata?: Record<string, unknown> | null }[]) {
+  const out: { id: string; handle: string; from: string | null; title: string; metadata: Record<string, unknown> }[] = []
+  for (const p of products) {
+    const want = CATALOGUE_TITLES[p.handle]
+    if (!want) continue
+    const i18n = (p.metadata as any)?.title_i18n
+    if (p.title === want.title && JSON.stringify(i18n ?? null) === JSON.stringify(want.title_i18n)) continue
+    out.push({ id: p.id, handle: p.handle, from: p.title ?? null, title: want.title, metadata: { ...(p.metadata ?? {}), title_i18n: want.title_i18n } })
+  }
+  return out
+}
+
+/** Idempotent: renames existing Ritora products in place (live DB) — `npm run seed` runs it on every seed. */
+export async function ensureCatalogueTitles(container: any): Promise<string[]> {
+  const prod = container.resolve(Modules.PRODUCT)
+  const patches = catalogueTitlePatches(await prod.listProducts({ handle: Object.keys(CATALOGUE_TITLES) }))
+  for (const p of patches) {
+    await prod.updateProducts(p.id, { title: p.title, metadata: p.metadata })
+    log(`product ${p.handle} renamed: ${p.from ?? '(none)'} -> ${p.title}`)
+  }
+  return patches.map(p => p.handle)
+}
 
 /** Initial stocked quantity for a NEW inventory level (env RITORA_INITIAL_STOCK, default 0). Existing levels are never touched. */
 export function initialStockQuantity(raw = process.env.RITORA_INITIAL_STOCK): number {
@@ -219,7 +248,7 @@ export async function seedRitora(container: any) {
         title: p.title, handle: p.handle, status: ProductStatus.PUBLISHED, shipping_profile_id: profile.id,
         sales_channels: [{ id: sc.id }],
         options: [{ title: 'Pack', values: ['Pouch 30'] }],
-        metadata: { brand: 'ritora', format: p.format, servings_per_pack: p.servings, supply_days: p.servings },
+        metadata: { brand: 'ritora', format: p.format, servings_per_pack: p.servings, supply_days: p.servings, title_i18n: CATALOGUE_TITLES[p.handle].title_i18n },
         variants: [{ title: 'Pouch 30', sku: p.sku, manage_inventory: true, inventory_items: [{ inventory_item_id: itemIds[p.sku], required_quantity: 1 }], options: { Pack: 'Pouch 30' },
           prices: [{ amount: p.price / 100, currency_code: 'eur' }] }],
       }] },
@@ -230,12 +259,13 @@ export async function seedRitora(container: any) {
     await createProductsWorkflow(container).run({
       input: { products: [{
         title: p.title, handle: p.handle, status: ProductStatus.PUBLISHED, shipping_profile_id: profile.id, sales_channels: [{ id: sc.id }],
-        options: [{ title: 'Type', values: ['Protection'] }], metadata: { brand: 'ritora', kind: 'service' },
+        options: [{ title: 'Type', values: ['Protection'] }], metadata: { brand: 'ritora', kind: 'service', title_i18n: CATALOGUE_TITLES[p.handle].title_i18n },
         variants: [{ title: 'Protection', sku: p.sku, manage_inventory: false, options: { Type: 'Protection' }, prices: [{ amount: p.price / 100, currency_code: 'eur' }] }],
       }] },
     })
     log(`service product ${p.sku} created`)
   }
+  await ensureCatalogueTitles(container)
   await linkExistingVariants(container, itemIds)
   await attachPackImages(container)
   await ensureTaxInclusivePrices(container)

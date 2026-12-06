@@ -132,7 +132,7 @@ export interface Address {
 export type QuoteLineKind = 'pack' | 'addon' | 'gift'
 export interface QuoteLine {
   sku: string                     // gift without a SKU (digital guide): `bonus:<bonus_id>`
-  title: string
+  title: string                   // customer-facing, localized by the session locale (contracts/naming.ts lineTitle)
   qty: number; unit_minor: number; total_minor: number
   is_gift: boolean                // = kind === 'gift' (kept for old clients)
   kind: QuoteLineKind             // legacy bump lines are kind 'addon' with addon_id `bump:<offer_id>`
@@ -167,7 +167,8 @@ export interface Quote {
   promo_code: string | null
   /** Every promotion applied (customer code + automatic), each with its share of discount_minor. */
   promotions: QuotePromotion[]
-  offer: { offer_id: string; version: number; tier_id: string; purchase: PurchaseType }
+  /** `title`: customer-facing offer name ("Ritora [01] Vesper", "The Two-Sided Day" / ES / FR), absent for an unnamed offer. */
+  offer: { offer_id: string; version: number; tier_id: string; purchase: PurchaseType; title?: string }
   next_payment: null | {          // null for one-time
     /** The first renewal charge = pack renewal + every recurring add-on renewal + renewal shipping, AFTER any
      *  renewal-flagged promotion (default: full renewal prices). */
@@ -253,6 +254,8 @@ export interface PostPurchaseStep {
   price_minor: number; shipping_minor: number
   total_minor: number             // = charged on accept
   compare_at_minor?: number       // cheapest tier's one-time unit price × units, only when above price_minor
+  /** Customer-facing, localized by the order locale, e.g. "[02] Baseline — 2 pouches" / "[02] Baseline — 2 bolsas". */
+  title?: string
 }
 // GET /store/dr/post-purchase/:order_id/offers → { order_id, steps: PostPurchaseStep[] }
 export type PostPurchaseOffersResponse = { order_id: string; steps: PostPurchaseStep[] }
@@ -266,7 +269,7 @@ export interface OrderSummary {
   email_masked: string
   lines: OrderSummaryLine[]
   subtotal_minor: number; shipping_minor: number; discount_minor: number; total_minor: number; tax_included_minor: number
-  offer: { offer_id: string; version: number; tier_id: string; purchase: PurchaseType }
+  offer: { offer_id: string; version: number; tier_id: string; purchase: PurchaseType; title?: string }
   funnel_id?: string
   shipping_address: Omit<Address, 'phone' | 'country_code'> & { country_code: string }
   subscription: null | { id: string; status: string; next_charge_at: string | null; amount_minor: number; cadence_days: number; items: { sku: string; qty: number }[]; units: number

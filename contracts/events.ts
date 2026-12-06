@@ -32,11 +32,13 @@ export interface LifecycleEvent {
   discount_minor?: number
   promo_codes?: string[]
   /** Every line of the order (pack + add-ons + gifts) — Order Placed / Renewal Succeeded / Subscription Started (recurring lines). */
+  /** `title` = customer-facing localized name (contracts/naming.ts lineTitle), e.g. "Ritora [01] Vesper", "[02] Baseline — 1 bolsa". */
   items?: { sku: string; qty: number; unit_minor: number; title?: string; kind?: 'pack' | 'addon' | 'gift'; addon_id?: string; recurring?: boolean }[]
   /** Subscription orders / subscription events: what every renewal charges = sum of all recurring lines + renewal shipping (before promotions). */
   recurring_total_minor?: number
   cadence_days?: number
-  offer?: { offer_id: string; version: number; tier_id: string; purchase: 'subscription' | 'one_time' }
+  /** `title` = customer-facing offer name (contracts/naming.ts offerTitle), e.g. "Ritora [01] Vesper", "The Two-Sided Day". */
+  offer?: { offer_id: string; version: number; tier_id: string; purchase: 'subscription' | 'one_time'; title?: string }
   renewal_index?: number           // 0 = first order, 1 = first renewal …
   failure?: { code: string; attempt: number; involuntary: true }
   cancel_reason?: string

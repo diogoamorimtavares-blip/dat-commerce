@@ -17,6 +17,7 @@ import { sellerEntity } from './entities'
 import { DrError, addDays, allocateLines, vatIncluded } from './offers'
 import { renewalCharge, type RenewalPromotion } from './promotions'
 import { vatRate } from './brand'
+import { lineTitle, nameLocale, offerTitle } from '../../contracts/naming'
 
 const svc = (c: any): any => c.resolve('dr_subscription')
 export const DUNNING_CANCEL_AFTER_DAYS = 14
@@ -60,12 +61,19 @@ function pickAddress(a: any): Address {
 }
 
 // ---------- DTO ----------
+/** Lines with their customer-facing localized names (output only — the stored record never carries titles). */
+export function titledLines(s: any, lines: SubscriptionLine[] = subscriptionLines(s)): SubscriptionLine[] {
+  const loc = nameLocale(s?.locale, s?.market)
+  return lines.map(l => ({ ...l, title: lineTitle(l, loc) }))
+}
+
 export function toDto(s: any) {
   const iso = (d: any) => (d ? new Date(d).toISOString() : null)
-  const lines = subscriptionLines(s)
+  const lines = titledLines(s)
+  const title = offerTitle(s.offer_id, nameLocale(s.locale, s.market))
   return {
     lines, next_payment_minor: linesTotal(lines) + Number(s.shipping_minor ?? 0),
-    id: s.id, brand: s.brand, customer_id: s.customer_id, status: s.status, offer_id: s.offer_id, offer_version: s.offer_version, tier_id: s.tier_id,
+    id: s.id, brand: s.brand, customer_id: s.customer_id, status: s.status, offer_id: s.offer_id, offer_version: s.offer_version, tier_id: s.tier_id, ...(title ? { title } : {}),
     items: s.items, renewal_price_minor: s.renewal_price_minor, shipping_minor: s.shipping_minor, currency: s.currency, cadence_days: s.cadence_days,
     next_charge_at: iso(s.next_charge_at), paused_until: iso(s.paused_until), payment_provider: s.payment_provider, payment_method_ref: mask(s.payment_method_ref),
     shipping_address_id: `${s.id}:address`, shipping_address: s.shipping_address, origin_order_id: s.origin_order_id, attribution_id: s.attribution_id ?? '',
@@ -242,14 +250,14 @@ export async function availableAddons(container: any, sub: any): Promise<Availab
   const offer: OfferVersion | undefined = own?.addons?.length ? own : live[0]?.data
   const have = new Set(subscriptionLines(sub).map(l => l.addon_id).filter(Boolean))
   return (offer?.addons ?? []).filter(a => a.recurring_on_subscription && a.renewal && !have.has(a.addon_id))
-    .map(a => ({ addon_id: a.addon_id, kind: a.kind, sku: a.sku, qty: a.qty, renewal_price_minor: a.renewal!.price_minor }))
+    .map(a => ({ addon_id: a.addon_id, kind: a.kind, sku: a.sku, qty: a.qty, renewal_price_minor: a.renewal!.price_minor, title: lineTitle({ ...a, kind: a.kind === 'protection' ? 'protection' : 'addon' }, nameLocale(sub.locale, sub.market)) }))
 }
 
 /** GET /store/dr/subscriptions/:id/lines */
 export async function linesFor(container: any, sub: any): Promise<SubscriptionLinesResponse> {
   const lines = subscriptionLines(sub)
   return {
-    subscription_id: sub.id, lines, shipping_minor: Number(sub.shipping_minor ?? 0), next_payment_minor: linesTotal(lines) + Number(sub.shipping_minor ?? 0),
+    subscription_id: sub.id, lines: titledLines(sub, lines), shipping_minor: Number(sub.shipping_minor ?? 0), next_payment_minor: linesTotal(lines) + Number(sub.shipping_minor ?? 0),
     cadence_days: sub.cadence_days, next_charge_at: sub.next_charge_at ? new Date(sub.next_charge_at).toISOString() : null,
     available_addons: sub.status === 'cancelled' || sub.status === 'expired' ? [] : await availableAddons(container, sub),
   }
@@ -293,7 +301,8 @@ export function saveOffersFor(sub: any, reason?: CancelReason): SaveOffer[] {
 async function lifecycle(container: any, sub: any, name: any, extra: object = {}) {
   return emitLifecycle(container, {
     name, market: sub.market, locale: sub.locale, customer: { id: sub.customer_id, email: sub.email, marketing_consent: !!sub.marketing_consent },
-    subscription_id: sub.id, order_id: sub.origin_order_id, attribution_id: sub.attribution_id ?? undefined, currency: 'EUR', ...(sub.test ? { test: true } : {}), ...(sub.controlled_test ? { controlled_test: true } : {}), ...extra,
+    subscription_id: sub.id, order_id: sub.origin_order_id, attribution_id: sub.attribution_id ?? undefined, currency: 'EUR',
+    ...(sub.offer_id ? { offer: { offer_id: sub.offer_id, version: sub.offer_version, tier_id: sub.tier_id, purchase: 'subscription', ...(offerTitle(sub.offer_id, nameLocale(sub.locale, sub.market)) ? { title: offerTitle(sub.offer_id, nameLocale(sub.locale, sub.market))! } : {}) } } : {}), ...(sub.test ? { test: true } : {}), ...(sub.controlled_test ? { controlled_test: true } : {}), ...extra,
     event_id: `${sub.id}:${name}:${randomUUID()}`,
   } as any)
 }
@@ -406,7 +415,7 @@ export function recurringEventProps(sub: any) {
   const lines = subscriptionLines(sub)
   return {
     recurring_total_minor: linesTotal(lines) + Number(sub.shipping_minor ?? 0), cadence_days: sub.cadence_days,
-    items: lines.map(l => ({ sku: l.sku, qty: l.qty, unit_minor: Math.round(l.renewal_price_minor / l.qty), kind: l.kind, ...(l.addon_id ? { addon_id: l.addon_id } : {}), recurring: true })),
+    items: titledLines(sub, lines).map(l => ({ sku: l.sku, qty: l.qty, unit_minor: Math.round(l.renewal_price_minor / l.qty), title: l.title, kind: l.kind, ...(l.addon_id ? { addon_id: l.addon_id } : {}), recurring: true })),
   }
 }
 
@@ -451,13 +460,15 @@ export async function createRenewalOrder(container: any, sub: any, idx: number, 
     : allocateLines(sub.items, goodsMinor).map(l => ({ ...l, kind: 'pack' as const }))
   const { data: variants } = await query.graph({ entity: 'variant', fields: ['id', 'sku', 'title', 'product.title'], filters: { sku: [...new Set(lines.map(l => l.sku))] } })
   const vm = Object.fromEntries(variants.map((v: any) => [v.sku, v]))
+  const loc = nameLocale(sub.locale, sub.market)
+  const titleOf = (l: { sku: string; qty: number; kind: string; addon_id?: string }) => lineTitle(l, loc, vm[l.sku].product?.title)
   const a = sub.shipping_address
   const addr = { first_name: a.first_name, last_name: a.last_name, address_1: a.address_1, address_2: a.address_2, city: a.city, postal_code: a.postal_code, province: a.province, country_code: a.country_code, phone: a.phone }
   const { result: order } = await createOrdersWorkflow(container).run({
     input: {
       region_id: region.id, sales_channel_id: sc.id, currency_code: 'eur', email: sub.email, customer_id: sub.customer_id || undefined, status: 'pending',
       shipping_address: addr, billing_address: addr,
-      items: lines.map(l => ({ variant_id: vm[l.sku].id, title: vm[l.sku].product?.title ?? l.sku, variant_sku: l.sku, quantity: l.qty, unit_price: l.unit_minor / 100, is_tax_inclusive: true, requires_shipping: !SERVICE_SKUS.includes(l.sku),
+      items: lines.map(l => ({ variant_id: vm[l.sku].id, title: titleOf(l), variant_sku: l.sku, quantity: l.qty, unit_price: l.unit_minor / 100, is_tax_inclusive: true, requires_shipping: !SERVICE_SKUS.includes(l.sku),
         metadata: { sku: l.sku, kind: l.kind, recurring: !metaExtra.post_purchase, ...(l.addon_id ? { addon_id: l.addon_id } : {}) } })),
       shipping_methods: [{ name: sub.shipping_minor ? 'Standard shipping' : 'Free shipping', amount: sub.shipping_minor / 100, is_tax_inclusive: true }],
       metadata: {},
@@ -477,7 +488,7 @@ export async function createRenewalOrder(container: any, sub: any, idx: number, 
     net_minor: charge.net_minor ?? null, balance_transaction_id: charge.balance_transaction_id ?? null, subscription_id: (meta as any).subscription_id ?? null,
     seller_entity: meta.seller_entity ?? null, test: !!sub.test, controlled_test: !!sub.controlled_test, occurred_at: now, kind_detail: (meta as any).post_purchase ? 'post_purchase' : 'renewal',
   })
-  const event_items = lines.map(l => ({ sku: l.sku, qty: l.qty, unit_minor: l.unit_minor, title: vm[l.sku].product?.title ?? l.sku, kind: l.kind, ...(l.addon_id ? { addon_id: l.addon_id } : {}), recurring: !metaExtra.post_purchase }))
+  const event_items = lines.map(l => ({ sku: l.sku, qty: l.qty, unit_minor: l.unit_minor, title: titleOf(l), kind: l.kind, ...(l.addon_id ? { addon_id: l.addon_id } : {}), recurring: !metaExtra.post_purchase }))
   return { ...order, metadata: { dr: meta }, event_items }
 }
 
