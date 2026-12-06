@@ -165,6 +165,32 @@ change. The seed renames the catalogue products in place.
 - **Reporting COGS:** the F2 SKUs have no confirmed COGS row yet. They use the €2.00 default and are listed in
   `missing_cogs_skus` until Finance provides a figure.
 
+## Mixed cart checkout (owner P0 2026-12-06)
+
+One checkout session can hold the whole storefront cart: several offers, several packs, quantities, one-time and
+subscription lines together. Send `lines` on `POST /store/dr/checkout/sessions` (or `PATCH …/sessions/:id`); without
+`lines` a session is the single-offer session, unchanged. Code: `src/lib/cart-lines.ts` (pure pricing, brand-agnostic) and
+`src/lib/checkout.ts` (`planSession`). Contract: `contracts/store-api.ts` (`SessionLineInput`, `QuoteCartLine`).
+
+- **Price per line** = what a single-offer session for that offer / tier / purchase charges, × `qty` (subscription lines
+  at the first-order price, one-time lines at the one-time price). The same offer + version + tier + purchase twice is merged.
+  Limits: 10 lines, qty 1..20. All lines must be offers of one brand, sold in the session market.
+- **Shipping:** 0 when any line ships free under its own offer, otherwise the highest line fee, once. Today every Ritora
+  offer ships free, so mixed carts ship free.
+- **Add-ons** (`addon_ids`) are order-level, once each: resolved against the first subscription line whose offer lists the
+  add-on (so protection recurs whenever the order has a subscription line), else the first line that lists it.
+- **Gift:** each line's own tier rule, the guide at most once per order.
+- **One payment, one order:** the cart is one Medusa cart, so Stripe / PayPal / Airwallex see one amount = the quote total;
+  the method is saved for off-session use whenever any line is a subscription (same flags as a single subscription).
+- **One subscription** when any line is a subscription: `lines` = the subscription packs × qty (renewal price × qty) + the
+  recurring add-ons; one-time lines never recur. All subscription lines must share one cadence (28 today), else 422
+  `cadence_mismatch`. The record's `offer_id` / `tier_id` name the first subscription line; `items` / `renewal_price_minor`
+  sum the packs.
+- **Reservation:** one 10-minute sliding hold over every line's SKU × qty; on lapse each line is re-priced from its own
+  offer's current version.
+- Back-compat fields of a mixed session: `offer_id` / `offer_version` / `tier_id` = lines[0]; `purchase` = `subscription`
+  when any line is. The order snapshot adds `cart_lines`; order lines carry `line_index` / `offer_id` / `tier_id` / `purchase`.
+
 ## Deploy (VPS)
 
 1. `git pull`, then `npm run build`. There is no database migration.

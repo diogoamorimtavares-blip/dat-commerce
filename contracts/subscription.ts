@@ -18,6 +18,12 @@ export interface SubscriptionLine {
   title?: string
   /** API output only: the formula this line's SKU ships (pouch lines). A subscription keeps the SKU it was sold with. */
   formula_generation?: import('./offer').FormulaGeneration
+  /** Mixed-cart subscriptions (2026-12-06), pack lines: the checkout cart line and offer this pack was sold on. The record's
+   *  offer_id / offer_version / tier_id then name the FIRST subscription line; items / renewal_price_minor sum every pack. */
+  line_index?: number
+  offer_id?: string
+  offer_version?: number
+  tier_id?: string
 }
 
 /** An add-on the customer can add to an active subscription from the portal (from the next renewal). */
