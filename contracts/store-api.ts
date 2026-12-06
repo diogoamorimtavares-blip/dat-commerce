@@ -132,7 +132,7 @@ export interface Address {
 export type QuoteLineKind = 'pack' | 'addon' | 'gift'
 export interface QuoteLine {
   sku: string                     // gift without a SKU (digital guide): `bonus:<bonus_id>`
-  title: string
+  title: string                   // customer-facing, localized by the session locale (contracts/naming.ts lineTitle)
   qty: number; unit_minor: number; total_minor: number
   is_gift: boolean                // = kind === 'gift' (kept for old clients)
   kind: QuoteLineKind             // legacy bump lines are kind 'addon' with addon_id `bump:<offer_id>`
@@ -140,9 +140,10 @@ export interface QuoteLine {
   bonus_id?: string               // kind 'gift'
   compare_at_minor?: number       // add-on reference price (only when the offer states one)
   recurring: boolean              // true ⇒ this line is charged + shipped again at every renewal
+  formula_generation?: import('./offer').FormulaGeneration   // pouch lines only: the formula this SKU ships
 }
 /** One line of the first renewal (pack + every recurring add-on). */
-export interface NextPaymentItem { sku: string; qty: number; title: string; unit_minor: number; total_minor: number; kind: 'pack' | 'addon'; addon_id?: string }
+export interface NextPaymentItem { sku: string; qty: number; title: string; unit_minor: number; total_minor: number; kind: 'pack' | 'addon'; addon_id?: string; formula_generation?: import('./offer').FormulaGeneration }
 
 /** One promotion Medusa applied to the session (the customer's code, or an automatic promotion). */
 export interface QuotePromotion {
@@ -167,7 +168,9 @@ export interface Quote {
   promo_code: string | null
   /** Every promotion applied (customer code + automatic), each with its share of discount_minor. */
   promotions: QuotePromotion[]
-  offer: { offer_id: string; version: number; tier_id: string; purchase: PurchaseType }
+  /** `title`: customer-facing offer name ("Ritora [01] Vesper", "The Two-Sided Day" / ES / FR), absent for an unnamed offer. */
+  /** `formula_generation`: 1 | 2 — the formula this version's packs ship (contracts/offer.ts FORMULA_SKUS). */
+  offer: { offer_id: string; version: number; tier_id: string; purchase: PurchaseType; title?: string; formula_generation: import('./offer').FormulaGeneration }
   next_payment: null | {          // null for one-time
     /** The first renewal charge = pack renewal + every recurring add-on renewal + renewal shipping, AFTER any
      *  renewal-flagged promotion (default: full renewal prices). */
@@ -253,6 +256,8 @@ export interface PostPurchaseStep {
   price_minor: number; shipping_minor: number
   total_minor: number             // = charged on accept
   compare_at_minor?: number       // cheapest tier's one-time unit price × units, only when above price_minor
+  /** Customer-facing, localized by the order locale, e.g. "[02] Baseline — 2 pouches" / "[02] Baseline — 2 bolsas". */
+  title?: string
 }
 // GET /store/dr/post-purchase/:order_id/offers → { order_id, steps: PostPurchaseStep[] }
 export type PostPurchaseOffersResponse = { order_id: string; steps: PostPurchaseStep[] }
@@ -260,13 +265,13 @@ export type PostPurchaseOffersResponse = { order_id: string; steps: PostPurchase
 // GET /store/dr/orders/:ref/summary  (ref = order_… or the checkout session token cart_…) → { summary: OrderSummary }
 // For the confirmation page only: refused (410) once the order is older than DR_ORDER_SUMMARY_MAX_AGE_HOURS (72); when DR_BFF_SECRET is
 // set, x-dr-bff-secret is required. 404 code 'order_pending' = the session exists but its order is not completed yet.
-export interface OrderSummaryLine { sku: string; title: string; qty: number; unit_minor: number; total_minor: number; kind?: QuoteLineKind; addon_id?: string; recurring?: boolean }
+export interface OrderSummaryLine { sku: string; title: string; qty: number; unit_minor: number; total_minor: number; kind?: QuoteLineKind; addon_id?: string; recurring?: boolean; formula_generation?: import('./offer').FormulaGeneration }
 export interface OrderSummary {
   order_id: string; order_display_id: string; created_at: string; currency: 'EUR'; market: MarketKey
   email_masked: string
   lines: OrderSummaryLine[]
   subtotal_minor: number; shipping_minor: number; discount_minor: number; total_minor: number; tax_included_minor: number
-  offer: { offer_id: string; version: number; tier_id: string; purchase: PurchaseType }
+  offer: { offer_id: string; version: number; tier_id: string; purchase: PurchaseType; title?: string; formula_generation: import('./offer').FormulaGeneration }
   funnel_id?: string
   shipping_address: Omit<Address, 'phone' | 'country_code'> & { country_code: string }
   subscription: null | { id: string; status: string; next_charge_at: string | null; amount_minor: number; cadence_days: number; items: { sku: string; qty: number }[]; units: number

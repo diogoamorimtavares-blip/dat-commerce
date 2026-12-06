@@ -5,6 +5,9 @@ commerce backend for group consumer / DR brands. Ritora is the first brand.
 Owner decision (later 2026-12-05): Shopify is removed from Ritora entirely and no DAT Commerce brand uses it.
 TuttiBear keeps its own Shopify store, untouched and out of scope. See `docs/PLATFORM_SHOPIFY_INDEPENDENCE.md`.
 
+The locked Ritora commerce model (tiers, prices, cadence, shipping, gifts, add-ons, post-purchase, reservation,
+retention, customer-facing names) is in `docs/RITORA-COMMERCE.md`.
+
 ## Systems
 
 | Layer | System | Owns |

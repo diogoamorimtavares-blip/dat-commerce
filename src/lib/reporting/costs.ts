@@ -49,7 +49,7 @@ export const PLACEHOLDER_SOURCE = 'PLACEHOLDER — seeded by dat-commerce report
 /** PLACEHOLDER values. The owner must replace them (admin POST /admin/reporting/costs). */
 export const PLACEHOLDER_COSTS: CostConfigData = {
   currency: 'EUR',
-  sku_cogs_minor: { 'RIT-RELAX-POUCH-30': 200, 'RIT-METAB-POUCH-30': 200 },
+  sku_cogs_minor: { 'RIT-RELAX-POUCH-30': 200, 'RIT-METAB-POUCH-30': 200, 'RIT-RELAX-POUCH-30-F2': 200, 'RIT-METAB-POUCH-30-F2': 200 },
   default_cogs_minor: 200,
   packaging_minor_per_order: { default: 60 },
   fulfilment_minor_per_order: { default: 180 },
@@ -73,7 +73,7 @@ export const SOURCED_AS_OF = '2026-12-07'
 const ASSUMED_OPS = 'ASSUMPTION — no 3PL / carrier quote in any repo (creativefactory docs/ritora-relaunch-2026-12/economics/inputs.json: "3PL/carrier quotes pending"; analytics/000_schema.sql "assumed")'
 export const SOURCED_COSTS: CostConfigData = {
   currency: 'EUR',
-  sku_cogs_minor: { 'RIT-RELAX-POUCH-30': 200, 'RIT-METAB-POUCH-30': 200 },
+  sku_cogs_minor: { 'RIT-RELAX-POUCH-30': 200, 'RIT-METAB-POUCH-30': 200, 'RIT-RELAX-POUCH-30-F2': 200, 'RIT-METAB-POUCH-30-F2': 200 },
   default_cogs_minor: 200,
   packaging_minor_per_order: { default: 60 },
   fulfilment_minor_per_order: { default: 180 },
@@ -88,6 +88,8 @@ export const SOURCED_COSTS: CostConfigData = {
   provenance: {
     'cogs_per_unit:RIT-RELAX-POUCH-30': { status: 'confirmed', basis: 'owner_stated', as_of: '2026-12-05', source: 'Owner-stated COGS €2.00 per pouch: creativefactory docs/ritora-relaunch-2026-12/economics/inputs.json costs.cogs_per_pouch (tag "owner") and docs/ritora-launch-2026-11-23/PRICING_MODEL_FINAL.csv ("COGS €2.00/pouch (owner)")', note: 'Owner figure; landed basis (inbound freight / duty to the PT warehouse) is not documented, and DS-OS PIM / Finance cost tables hold no RIT- rows. Replace with the Finance landed cost when it exists.' },
     'cogs_per_unit:RIT-METAB-POUCH-30': { status: 'confirmed', basis: 'owner_stated', as_of: '2026-12-05', source: 'Owner-stated COGS €2.00 per pouch (same sources as RIT-RELAX-POUCH-30)', note: 'Same owner figure for both Ritora pouches; landed basis not documented.' },
+    'cogs_per_unit:RIT-RELAX-POUCH-30-F2': { status: 'estimate', basis: 'assumption', as_of: '2026-12-06', source: 'ASSUMPTION — Formula 2 pouch (spec §3.4) priced like the owner-stated Formula 1 pouch (€2.00) until Finance states the Formula 2 cost; the Formula 2 actives are higher-dose / branded, so the real figure is likely higher' },
+    'cogs_per_unit:RIT-METAB-POUCH-30-F2': { status: 'estimate', basis: 'assumption', as_of: '2026-12-06', source: 'ASSUMPTION — Formula 2 pouch (spec §3.5) priced like the owner-stated Formula 1 pouch (€2.00) until Finance states the Formula 2 cost' },
     'cogs_per_unit:*default': { status: 'estimate', basis: 'assumption', as_of: SOURCED_AS_OF, source: 'ASSUMPTION — any SKU without its own row is priced like a Ritora pouch (€2.00); its SKU is listed in missing_cogs_skus' },
     'packaging_per_order:*': { status: 'estimate', basis: 'assumption', as_of: '2026-12-05', source: `${ASSUMED_OPS}. Mailer + insert €0.60 per order.` },
     'fulfilment_per_order:*': { status: 'estimate', basis: 'assumption', as_of: '2026-12-05', source: `${ASSUMED_OPS}. Pick & pack €1.80 per order.` },

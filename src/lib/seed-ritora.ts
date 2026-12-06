@@ -2,13 +2,15 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { ContainerRegistrationKeys, Modules, ProductStatus } from '@medusajs/framework/utils'
 import {
-  createApiKeysWorkflow, createInventoryItemsWorkflow, createInventoryLevelsWorkflow, createProductsWorkflow, createRegionsWorkflow, createSalesChannelsWorkflow,
+  createApiKeysWorkflow, createInventoryItemsWorkflow, createProductVariantsWorkflow, updateProductOptionsWorkflow, createInventoryLevelsWorkflow, createProductsWorkflow, createRegionsWorkflow, createSalesChannelsWorkflow,
   createShippingOptionsWorkflow, createShippingProfilesWorkflow, createStockLocationsWorkflow,
   createTaxRegionsWorkflow, linkSalesChannelsToApiKeyWorkflow, linkSalesChannelsToStockLocationWorkflow,
   updateStoresWorkflow,
 } from '@medusajs/medusa/core-flows'
 import { validateOffer, type OfferVersion } from '../../contracts/offer'
 import { validateFunnel, type FunnelVersion } from '../../contracts/funnel'
+import { CATALOGUE_TITLES } from '../../contracts/naming'
+import { FORMULA_SKUS } from '../../contracts/offer'
 import { BRANDS, vatRate } from './brand'
 import { needsImages, packImages } from './product-images'
 
@@ -21,8 +23,9 @@ export function loadFunnels(): FunnelVersion[] {
 
 export function loadOffers(): OfferVersion[] {
   const file = path.join(process.cwd(), 'contracts', 'provisional-offers.json')
-  const { offers } = JSON.parse(readFileSync(file, 'utf8')) as { offers: OfferVersion[] }
-  return offers
+  // `offers` = the served (Formula 2) versions; `formula1_offers` = the Formula 1 versions (served when F2 is switched off)
+  const { offers, formula1_offers } = JSON.parse(readFileSync(file, 'utf8')) as { offers: OfferVersion[]; formula1_offers?: OfferVersion[] }
+  return [...offers, ...(formula1_offers ?? [])]
 }
 
 /** Pack shots (pack-hero = 1 pouch, multipack = 5 pouches), brand-hosted — never a Shopify CDN (src/lib/product-images.ts). */
@@ -55,15 +58,54 @@ export async function attachPackImages(container: any) {
 
 /** Products. Format is metadata (gummy today; capsules/drops/powders later) — nothing in the model assumes gummies. */
 const PRODUCTS = [
-  { handle: 'ritora-relax', title: 'Ritora Relax', sku: 'RIT-RELAX-POUCH-30', format: 'gummy', servings: 30, price: 3999 },
-  { handle: 'ritora-metabolism', title: 'Ritora Metabolism', sku: 'RIT-METAB-POUCH-30', format: 'gummy', servings: 30, price: 3999 },
+  { handle: 'ritora-relax', title: CATALOGUE_TITLES['ritora-relax'].title, sku: 'RIT-RELAX-POUCH-30', format: 'gummy', servings: 30, price: 3999 },
+  { handle: 'ritora-metabolism', title: CATALOGUE_TITLES['ritora-metabolism'].title, sku: 'RIT-METAB-POUCH-30', format: 'gummy', servings: 30, price: 3999 },
+]
+
+/**
+ * Formula 2 variants (2026-12-06): a second variant on the SAME product (title unchanged), own SKU + inventory item, same
+ * price. metadata.formula_generation = 2 (the Formula 1 variant gets 1). Which one is SOLD is the offer version served
+ * (src/lib/formula.ts, RITORA_F2_ACTIVE, default both on); F1 variants stay for existing orders / subscriptions.
+ */
+export const F2_OPTION_VALUE = 'Pouch 30 · Formula 2'
+const F2_VARIANTS = [
+  { handle: 'ritora-relax', title: CATALOGUE_TITLES['ritora-relax'].title, sku: FORMULA_SKUS.relax[2], f1: FORMULA_SKUS.relax[1], price: 3999 },
+  { handle: 'ritora-metabolism', title: CATALOGUE_TITLES['ritora-metabolism'].title, sku: FORMULA_SKUS.metabolism[2], f1: FORMULA_SKUS.metabolism[1], price: 3999 },
 ]
 
 /** Service products (2026-12-06): real variants priced on the order, NOT inventory-managed and never shipped to Supply
- *  (contracts/offer.ts SERVICE_SKUS). Created when missing (idempotent), never modified afterwards. */
+ *  (contracts/offer.ts SERVICE_SKUS). Created when missing (idempotent); afterwards only the customer-facing title is kept current. */
 const SERVICE_PRODUCTS = [
-  { handle: 'ritora-shipping-protection', title: 'Ritora Shipping Protection', sku: 'RIT-SHIP-PROTECT', price: 495 },
+  { handle: 'ritora-shipping-protection', title: CATALOGUE_TITLES['ritora-shipping-protection'].title, sku: 'RIT-SHIP-PROTECT', price: 495 },
 ]
+
+/**
+ * Customer-facing catalogue names (brand spec 2026-12-06, contracts/naming.ts CATALOGUE_TITLES) for products that already exist:
+ * the patch each product needs (title + metadata.title_i18n), or nothing when it is current. Pure; handles, SKUs, variants,
+ * prices and every other field are never touched, so existing subscriptions and orders are unaffected.
+ */
+export function catalogueTitlePatches(products: { id: string; handle: string; title?: string | null; metadata?: Record<string, unknown> | null }[]) {
+  const out: { id: string; handle: string; from: string | null; title: string; metadata: Record<string, unknown> }[] = []
+  for (const p of products) {
+    const want = CATALOGUE_TITLES[p.handle]
+    if (!want) continue
+    const i18n = (p.metadata as any)?.title_i18n
+    if (p.title === want.title && JSON.stringify(i18n ?? null) === JSON.stringify(want.title_i18n)) continue
+    out.push({ id: p.id, handle: p.handle, from: p.title ?? null, title: want.title, metadata: { ...(p.metadata ?? {}), title_i18n: want.title_i18n } })
+  }
+  return out
+}
+
+/** Idempotent: renames existing Ritora products in place (live DB) — `npm run seed` runs it on every seed. */
+export async function ensureCatalogueTitles(container: any): Promise<string[]> {
+  const prod = container.resolve(Modules.PRODUCT)
+  const patches = catalogueTitlePatches(await prod.listProducts({ handle: Object.keys(CATALOGUE_TITLES) }))
+  for (const p of patches) {
+    await prod.updateProducts(p.id, { title: p.title, metadata: p.metadata })
+    log(`product ${p.handle} renamed: ${p.from ?? '(none)'} -> ${p.title}`)
+  }
+  return patches.map(p => p.handle)
+}
 
 /** Initial stocked quantity for a NEW inventory level (env RITORA_INITIAL_STOCK, default 0). Existing levels are never touched. */
 export function initialStockQuantity(raw = process.env.RITORA_INITIAL_STOCK): number {
@@ -80,7 +122,7 @@ export function initialStockQuantity(raw = process.env.RITORA_INITIAL_STOCK): nu
 export async function ensureRitoraInventory(container: any, locationId: string, qty = initialStockQuantity()): Promise<Record<string, string>> {
   const inventory = container.resolve(Modules.INVENTORY)
   const ids: Record<string, string> = {}
-  for (const p of PRODUCTS) {
+  for (const p of [...PRODUCTS, ...F2_VARIANTS]) {
     let [item] = await inventory.listInventoryItems({ sku: p.sku })
     if (!item) {
       ;[item] = (await createInventoryItemsWorkflow(container).run({
@@ -94,6 +136,37 @@ export async function ensureRitoraInventory(container: any, locationId: string, 
     ids[p.sku] = item.id
   }
   return ids
+}
+
+/** Idempotent: adds the Formula 2 variant (option value, SKU, price, inventory link, metadata) to each product that lacks it,
+ *  and stamps formula_generation on the existing variants. Never touches a price, SKU or stock level that exists. */
+export async function ensureFormula2Variants(container: any, itemIds: Record<string, string>) {
+  const prod = container.resolve(Modules.PRODUCT)
+  for (const f of F2_VARIANTS) {
+    const [p] = await prod.listProducts({ handle: f.handle }, { relations: ['options', 'options.values', 'variants'] })
+    if (!p) continue
+    for (const v of p.variants ?? []) {
+      const gen = v.sku === f.sku ? 2 : v.sku === f.f1 ? 1 : null
+      if (gen && v.metadata?.formula_generation !== gen) await prod.updateProductVariants(v.id, { metadata: { ...(v.metadata ?? {}), formula_generation: gen } })
+    }
+    if ((p.variants ?? []).some((v: any) => v.sku === f.sku)) continue
+    const opt = (p.options ?? []).find((o: any) => o.title === 'Pack')
+    if (!opt) throw new Error(`product ${f.handle} has no Pack option`)
+    // the option value must exist on the option AND be in this product's allowed subset (Medusa 2.23 product↔option pivot)
+    const [full] = await prod.listProductOptions({ id: opt.id }, { relations: ['values'] })
+    let value = (full?.values ?? []).find((v: any) => v.value === F2_OPTION_VALUE)
+    if (!value) {
+      await updateProductOptionsWorkflow(container).run({ input: { selector: { id: opt.id }, update: { values: [...(full?.values ?? []).map((v: any) => v.value), F2_OPTION_VALUE] } } })
+      value = ((await prod.listProductOptions({ id: opt.id }, { relations: ['values'] }))[0]?.values ?? []).find((v: any) => v.value === F2_OPTION_VALUE)
+    }
+    if (!(opt.values ?? []).some((v: any) => v.value === F2_OPTION_VALUE)) await prod.updateProductOptionValuesOnProduct({ product_id: p.id, product_option_id: opt.id, add: [value.id] })
+    await createProductVariantsWorkflow(container).run({ input: { product_variants: [{
+      product_id: p.id, title: F2_OPTION_VALUE, sku: f.sku, manage_inventory: true, allow_backorder: false, options: { Pack: F2_OPTION_VALUE },
+      metadata: { formula_generation: 2 }, prices: [{ amount: f.price / 100, currency_code: 'eur' }],
+      inventory_items: [{ inventory_item_id: itemIds[f.sku], required_quantity: 1 }],
+    }] } as any })
+    log(`Formula 2 variant ${f.sku} added to ${f.handle}`)
+  }
 }
 
 /** Existing variants (seeded before inventory tracking): manage_inventory true + link to the SKU's item, if not already linked. */
@@ -219,7 +292,7 @@ export async function seedRitora(container: any) {
         title: p.title, handle: p.handle, status: ProductStatus.PUBLISHED, shipping_profile_id: profile.id,
         sales_channels: [{ id: sc.id }],
         options: [{ title: 'Pack', values: ['Pouch 30'] }],
-        metadata: { brand: 'ritora', format: p.format, servings_per_pack: p.servings, supply_days: p.servings },
+        metadata: { brand: 'ritora', format: p.format, servings_per_pack: p.servings, supply_days: p.servings, title_i18n: CATALOGUE_TITLES[p.handle].title_i18n },
         variants: [{ title: 'Pouch 30', sku: p.sku, manage_inventory: true, inventory_items: [{ inventory_item_id: itemIds[p.sku], required_quantity: 1 }], options: { Pack: 'Pouch 30' },
           prices: [{ amount: p.price / 100, currency_code: 'eur' }] }],
       }] },
@@ -230,12 +303,14 @@ export async function seedRitora(container: any) {
     await createProductsWorkflow(container).run({
       input: { products: [{
         title: p.title, handle: p.handle, status: ProductStatus.PUBLISHED, shipping_profile_id: profile.id, sales_channels: [{ id: sc.id }],
-        options: [{ title: 'Type', values: ['Protection'] }], metadata: { brand: 'ritora', kind: 'service' },
+        options: [{ title: 'Type', values: ['Protection'] }], metadata: { brand: 'ritora', kind: 'service', title_i18n: CATALOGUE_TITLES[p.handle].title_i18n },
         variants: [{ title: 'Protection', sku: p.sku, manage_inventory: false, options: { Type: 'Protection' }, prices: [{ amount: p.price / 100, currency_code: 'eur' }] }],
       }] },
     })
     log(`service product ${p.sku} created`)
   }
+  await ensureCatalogueTitles(container)
+  await ensureFormula2Variants(container, itemIds)
   await linkExistingVariants(container, itemIds)
   await attachPackImages(container)
   await ensureTaxInclusivePrices(container)

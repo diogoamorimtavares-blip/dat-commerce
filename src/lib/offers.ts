@@ -5,9 +5,10 @@ export class DrError extends Error {
   constructor(public code: string, message: string, public status = 400) { super(message) }
 }
 
-/** Latest non-retired version of an offer (or an exact version). Pure over a record list. */
-export function pickOfferVersion(records: { offer_id: string; version: number; status: string; data: any }[], offer_id: string, version?: number): OfferVersion {
-  const cands = records.filter(r => r.offer_id === offer_id && r.status !== 'retired' && (version === undefined || r.version === version))
+/** Latest non-retired version of an offer (or an exact version). Pure over a record list. `servable` (current-version lookups
+ *  only) leaves out versions that may not be served yet — e.g. an inactive Formula 2 version (src/lib/formula.ts). */
+export function pickOfferVersion(records: { offer_id: string; version: number; status: string; data: any }[], offer_id: string, version?: number, servable?: (o: OfferVersion) => boolean): OfferVersion {
+  const cands = records.filter(r => r.offer_id === offer_id && r.status !== 'retired' && (version === undefined ? !servable || servable(r.data) : r.version === version))
   if (!cands.length) throw new DrError('offer_not_found', `offer ${offer_id}${version ? '@' + version : ''} not found`, 404)
   cands.sort((a, b) => b.version - a.version)
   return cands[0].data as OfferVersion

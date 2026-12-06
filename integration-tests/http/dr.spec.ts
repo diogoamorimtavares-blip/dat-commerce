@@ -165,7 +165,7 @@ medusaIntegrationTestRunner({
       const so = await api.get(`/store/dr/subscriptions/${id}/save-offers?reason=too_much_product`, bff(r.email))
       expect(so.data.save_offers[0]).toEqual({ save_offer_id: 'save-qty-1', kind: 'swap_product' })
       const acc = await cmd({ type: 'accept_save_offer', save_offer_id: 'save-qty-1' }, 'q1')
-      expect(acc.data.subscription.items).toEqual([{ sku: 'RIT-RELAX-POUCH-30', qty: 1 }]); expect(acc.data.subscription.renewal_price_minor).toBe(3799)
+      expect(acc.data.subscription.items).toEqual([{ sku: 'RIT-RELAX-POUCH-30-F2', qty: 1 }]); expect(acc.data.subscription.renewal_price_minor).toBe(3799)
       const r2 = await buy({ purchase: 'subscription', tier: '1x' }); const id2 = r2.complete.subscription_id
       const cmd2 = (body: any, key: string) => api.post(`/store/dr/subscriptions/${id2}/commands`, body, bff(r2.email, { 'idempotency-key': key }))
       expect((await api.get(`/store/dr/subscriptions/${id2}/save-offers?reason=taste_or_format`, bff(r2.email))).data.save_offers[0]).toEqual({ save_offer_id: 'save-swap', kind: 'swap_product' })
@@ -260,9 +260,9 @@ medusaIntegrationTestRunner({
       const units = (f: any, sku?: string) => f.lines.filter((l: any) => !sku || l.sku === sku).reduce((n: number, l: any) => n + l.qty, 0)
       // offer, tier, expected pouches per SKU (2+1 = 3 pouches, 3+2 = 5; routine = both SKUs)
       const cases: [string, string, Record<string, number>][] = [
-        ['ritora-relax', '1x', { 'RIT-RELAX-POUCH-30': 1 }], ['ritora-relax', '2+1', { 'RIT-RELAX-POUCH-30': 3 }], ['ritora-relax', '3+2', { 'RIT-RELAX-POUCH-30': 5 }],
-        ['ritora-metabolism', '1x', { 'RIT-METAB-POUCH-30': 1 }], ['ritora-metabolism', '2+1', { 'RIT-METAB-POUCH-30': 3 }], ['ritora-metabolism', '3+2', { 'RIT-METAB-POUCH-30': 5 }],
-        ['ritora-routine', '1x', { 'RIT-RELAX-POUCH-30': 1, 'RIT-METAB-POUCH-30': 1 }], ['ritora-routine', '2+1', { 'RIT-RELAX-POUCH-30': 3, 'RIT-METAB-POUCH-30': 3 }], ['ritora-routine', '3+2', { 'RIT-RELAX-POUCH-30': 5, 'RIT-METAB-POUCH-30': 5 }],
+        ['ritora-relax', '1x', { 'RIT-RELAX-POUCH-30-F2': 1 }], ['ritora-relax', '2+1', { 'RIT-RELAX-POUCH-30-F2': 3 }], ['ritora-relax', '3+2', { 'RIT-RELAX-POUCH-30-F2': 5 }],
+        ['ritora-metabolism', '1x', { 'RIT-METAB-POUCH-30-F2': 1 }], ['ritora-metabolism', '2+1', { 'RIT-METAB-POUCH-30-F2': 3 }], ['ritora-metabolism', '3+2', { 'RIT-METAB-POUCH-30-F2': 5 }],
+        ['ritora-routine', '1x', { 'RIT-RELAX-POUCH-30-F2': 1, 'RIT-METAB-POUCH-30-F2': 1 }], ['ritora-routine', '2+1', { 'RIT-RELAX-POUCH-30-F2': 3, 'RIT-METAB-POUCH-30-F2': 3 }], ['ritora-routine', '3+2', { 'RIT-RELAX-POUCH-30-F2': 5, 'RIT-METAB-POUCH-30-F2': 5 }],
       ]
       try {
         for (const purchase of ['one_time', 'subscription'] as const) for (const [offer, tier, exp] of cases) {
@@ -361,12 +361,13 @@ medusaIntegrationTestRunner({
 
     it('post-purchase one-click accept charges the saved method once', async () => {
       const r = await buy({ purchase: 'subscription' })
-      const body = { offer_id: 'ritora-metabolism', tier_id: '1x', idempotency_key: 'pp1', session_token: r.id }
+      // v5: a Vesper order's one-click list = [02] Baseline 2 pouches (29.99), else 1 pouch (12.99)
+      const body = { offer_id: 'ritora-pp-metabolism', tier_id: '2x', idempotency_key: 'pp1', session_token: r.id }
       // the order id alone never charges: no BFF secret → 401; secret but another session's token → 403
       await expect(api.post(`/store/dr/post-purchase/${r.complete.order_id}/accept`, body, hdr())).rejects.toMatchObject({ response: { status: 401 } })
       await expect(api.post(`/store/dr/post-purchase/${r.complete.order_id}/accept`, { ...body, session_token: 'cart_not_this_one' }, ppHdr())).rejects.toMatchObject({ response: { status: 403 } })
       const a = await api.post(`/store/dr/post-purchase/${r.complete.order_id}/accept`, body, ppHdr())
-      expect(a.data.status).toBe('completed')
+      expect(a.data).toMatchObject({ status: 'completed', charged_minor: 2999 })
       const b = await api.post(`/store/dr/post-purchase/${r.complete.order_id}/accept`, body, ppHdr()); expect(b.data.order_id).toBe(a.data.order_id)
       // one-off: a plain order, no subscription, no credit against anything
       const o = (await getContainer().resolve('order').listOrders({ id: a.data.order_id }))[0]

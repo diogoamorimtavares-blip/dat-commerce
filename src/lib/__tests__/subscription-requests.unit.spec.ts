@@ -5,7 +5,8 @@ import {
   CANCEL_REQUESTED, commandFor, packProduct, packQty, renewalPriceFor, retentionAlternatives, storeDto, validateRequest, validateRetentionConfig,
 } from '../subscription-requests'
 
-const offers = (offersJson as any).offers
+// served (Formula 2) + Formula 1 versions: F1 subscriptions are priced from their own F1 offers
+const offers = [...(offersJson as any).offers, ...(offersJson as any).formula1_offers]
 const cfg = (): RetentionConfig => structuredClone(DEFAULT_RETENTION_CONFIG)
 const sub = (over: Record<string, unknown> = {}) => ({
   id: 'drsub_1', status: 'active', email: 'a@example.com', customer_id: 'cus_1', cadence_days: 28, renewal_index: 2,
@@ -27,15 +28,40 @@ describe('subscription requests — pure rules', () => {
     expect(renewalPriceFor(offers, 'RIT-METAB-POUCH-30', 7)).toBeUndefined()
   })
 
-  it('tailored retention alternatives per reason (configurable)', () => {
+  it('spec §12 cancel flow defaults: one fix per reason, in the spec order', () => {
+    const c = cfg()
+    expect(c.reason_order).toEqual(['too_much_product', 'too_expensive', 'travelling', 'not_noticed', 'try_other', 'moving', 'still_cancel'])
+    expect(c.discount).toEqual({ enabled: true, percent: 50, cycles: 1 })
+    expect(c.pause_days_options).toEqual([30, 60, 90]); expect(c.frequency_options_days).toContain(56); expect(c.price_hold_days).toBe(365)
+    const alt = (r: any, s = sub()) => retentionAlternatives(s, r, c, offers)
+    // too much product → skip next box (price stays)
+    expect(alt('too_much_product')).toEqual([{ alternative_id: 'skip_next', request: { type: 'skip_next', payload: {} } }])
+    // too expensive → drop to 1 pouch, at the real 1-pouch renewal price; nothing to offer on a 1-pouch subscription
+    expect(alt('too_expensive')).toEqual([{ alternative_id: 'one_pouch', request: { type: 'change_quantity', payload: { quantity: 1 } }, renewal_price_minor: 3799 }])
+    expect(alt('too_expensive', sub({ items: [{ sku: 'RIT-RELAX-POUCH-30', qty: 5 }] }))[0].request).toEqual({ type: 'change_quantity', payload: { quantity: 1 } })
+    expect(alt('too_expensive', sub({ items: [{ sku: 'RIT-RELAX-POUCH-30', qty: 1 }] }))).toEqual([])
+    // travelling → pause 30 / 60 / 90 days
+    expect(alt('travelling')).toEqual([{ alternative_id: 'pause', request: { type: 'pause', payload: { days: 30 } }, options_days: [30, 60, 90] }])
+    // haven't noticed anything → one cycle at 50 %, guarantee unchanged
+    expect(alt('not_noticed')).toEqual([{ alternative_id: 'discount', request: { type: 'retention_discount', payload: { discount_percent: 50, cycles: 1 } }, discount_percent: 50, cycles: 1, guarantee_unchanged: true }])
+    // want to try the other one → swap protocol, same quantity, real renewal price
+    expect(alt('try_other')[0]).toMatchObject({ alternative_id: 'swap_product', request: { type: 'swap_product', payload: { product: 'metabolism' } }, renewal_price_minor: 6999 })
+    // moving → change the address (portal / support), nothing submitted from the cancel screen
+    expect(alt('moving')).toEqual([{ alternative_id: 'change_address', request: null, support_email: 'info@ritora.shop' }])
+    // still cancel → pause instead, price held a year (the cancel request itself stays available: "Cancel anyway")
+    expect(alt('still_cancel')).toEqual([{ alternative_id: 'pause_price_hold', request: { type: 'pause', payload: { days: 90 } }, options_days: [30, 60, 90], price_hold_days: 365 }])
+    expect(alt('still_cancel', sub({ status: 'paused' }))).toEqual([])
+  })
+
+  it('original reason keys keep working, and the mapping stays configurable', () => {
     const ids = (r: any, s = sub(), c = cfg()) => retentionAlternatives(s, r, c, offers).map(a => a.alternative_id)
-    expect(ids('too_expensive')).toEqual(['smaller_pack', 'discount'])
-    const smaller = retentionAlternatives(sub(), 'too_expensive', cfg(), offers)[0]
-    expect(smaller).toMatchObject({ request: { type: 'change_quantity', payload: { quantity: 1 } }, renewal_price_minor: 3799 })
-    expect(ids('too_expensive', sub({ items: [{ sku: 'RIT-RELAX-POUCH-30', qty: 1 }] }))).toEqual(['discount']) // nothing smaller than 1
+    const legacy = cfg(); legacy.reasons.too_expensive = ['smaller_pack', 'discount']; legacy.reasons.too_much_product = ['skip_next', 'delay_next']
+    expect(ids('too_expensive', sub(), legacy)).toEqual(['smaller_pack', 'discount'])
+    expect(retentionAlternatives(sub(), 'too_expensive', legacy, offers)[0]).toMatchObject({ request: { type: 'change_quantity', payload: { quantity: 1 } }, renewal_price_minor: 3799 })
+    expect(ids('too_expensive', sub({ items: [{ sku: 'RIT-RELAX-POUCH-30', qty: 1 }] }), legacy)).toEqual(['discount']) // nothing smaller than 1
     const noDiscount = cfg(); noDiscount.discount.enabled = false
-    expect(ids('too_expensive', sub(), noDiscount)).toEqual(['smaller_pack'])
-    expect(ids('too_much_product')).toEqual(['skip_next', 'delay_next'])
+    expect(ids('not_noticed', sub(), noDiscount)).toEqual([])
+    expect(ids('too_much_product', sub(), legacy)).toEqual(['skip_next', 'delay_next'])
     expect(retentionAlternatives(sub(), 'not_satisfied', cfg(), offers)[0]).toMatchObject({ alternative_id: 'swap_product', request: { type: 'swap_product', payload: { product: 'metabolism' } }, renewal_price_minor: 6999 })
     expect(ids('temporary')).toEqual(['pause'])
     expect(retentionAlternatives(sub(), 'delivery_issues', cfg(), offers)[0]).toMatchObject({ alternative_id: 'support', request: null, support_email: 'info@ritora.shop' })
@@ -68,8 +94,13 @@ describe('subscription requests — pure rules', () => {
     expect(v({ type: 'skip_next' }, sub({ status: 'cancelled' }))).toBe('subscription_ended')
     expect(v({ type: 'skip_next' }, sub({ status: CANCEL_REQUESTED }))).toBe('cancellation_pending')
     expect(v({ type: 'retention_discount', payload: { discount_percent: 90 } })).toBe('alternative_not_offered')
-    const p = validateRequest(sub(), { subscription_id: 'drsub_1', type: 'retention_discount', reason: 'too_expensive', alternative: 'discount', payload: { discount_percent: 90, cycles: 9 } }, cfg())
-    expect(p).toEqual({ discount_percent: 15, cycles: 1 }) // configured values, never the client's
+    const p = validateRequest(sub(), { subscription_id: 'drsub_1', type: 'retention_discount', reason: 'not_noticed', alternative: 'discount', payload: { discount_percent: 90, cycles: 9 } }, cfg())
+    expect(p).toEqual({ discount_percent: 50, cycles: 1 }) // configured values, never the client's
+    expect(v({ type: 'retention_discount', reason: 'too_expensive', alternative: 'discount' })).toBe('alternative_not_offered') // spec: too expensive → 1 pouch, not a discount
+    expect(v({ type: 'change_quantity', payload: { quantity: 1 }, reason: 'too_expensive', alternative: 'one_pouch' })).toBe('ok')
+    expect(v({ type: 'pause', payload: { days: 90 }, reason: 'still_cancel', alternative: 'pause_price_hold' })).toBe('ok')
+    expect(v({ type: 'pause', payload: { days: 60 }, reason: 'travelling', alternative: 'pause' })).toBe('ok')
+    for (const r of ['travelling', 'not_noticed', 'try_other', 'moving', 'still_cancel']) expect(v({ type: 'cancel', reason: r })).toBe('ok')
     expect(v({ type: 'pause', payload: { days: 30 }, reason: 'too_expensive', alternative: 'pause' })).toBe('alternative_not_offered')
     expect(v({ type: 'pause', payload: { days: 30 }, reason: 'temporary', alternative: 'pause' })).toBe('ok')
   })
@@ -82,6 +113,11 @@ describe('subscription requests — pure rules', () => {
     expect(commandFor({ type: 'change_quantity', payload: { quantity: 5 } }, s, now)).toEqual({ type: 'swap', items: [{ sku: 'RIT-RELAX-POUCH-30', qty: 5 }] })
     expect(commandFor({ type: 'swap_product', payload: { product: 'metabolism' } }, s, now)).toEqual({ type: 'swap', items: [{ sku: 'RIT-METAB-POUCH-30', qty: 3 }] })
     expect(commandFor({ type: 'cancel', payload: {}, reason: 'not_satisfied' }, s, now)).toMatchObject({ type: 'cancel', reason: 'no_results' })
+    expect(commandFor({ type: 'cancel', payload: {}, reason: 'travelling' }, s, now)).toMatchObject({ reason: 'moving_or_travel' })
+    expect(commandFor({ type: 'cancel', payload: {}, reason: 'not_noticed' }, s, now)).toMatchObject({ reason: 'no_results' })
+    expect(commandFor({ type: 'cancel', payload: {}, reason: 'try_other' }, s, now)).toMatchObject({ reason: 'taste_or_format' })
+    expect(commandFor({ type: 'cancel', payload: {}, reason: 'still_cancel' }, s, now)).toMatchObject({ reason: 'other' })
+    expect(commandFor({ type: 'change_quantity', payload: { quantity: 1 } }, s, now)).toEqual({ type: 'swap', items: [{ sku: 'RIT-RELAX-POUCH-30', qty: 1 }] })
     expect(commandFor({ type: 'add_shipping_protection', payload: {} }, s, now)).toBeNull()
   })
 
@@ -89,6 +125,8 @@ describe('subscription requests — pure rules', () => {
     expect(validateRetentionConfig(cfg())).toEqual([])
     const bad = cfg(); bad.discount.percent = 80; bad.pause_days_options = [200]; (bad.reasons as any).other = ['free_money']
     expect(validateRetentionConfig(bad)).toHaveLength(3)
+    const bad2 = cfg(); bad2.price_hold_days = 0; bad2.reason_order = ['too_expensive', 'too_expensive']
+    expect(validateRetentionConfig(bad2)).toHaveLength(2)
   })
 
   it('the customer DTO never exposes team notes or internal bookkeeping', () => {

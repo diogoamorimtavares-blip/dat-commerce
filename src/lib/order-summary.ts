@@ -4,6 +4,9 @@ import { DrError, vatIncluded } from './offers'
 import { vatRate } from './brand'
 import { stepsForOrderMeta } from './post-purchase'
 import { linesTotal, subscriptionLines } from './addons'
+import { titledLines } from './subscriptions'
+import { lineFormula } from './formula'
+import { lineTitle, nameLocale, offerTitle, type NameLocale } from '../../contracts/naming'
 
 const minor = (v: unknown) => Math.round(Number(v ?? 0) * 100)
 
@@ -16,11 +19,13 @@ export function maskEmail(e: string | null | undefined): string {
 /** Confirmation pages are short-lived: past this age the summary is refused (the order lives in the account / email). */
 export const summaryMaxAgeMs = () => Number(process.env.DR_ORDER_SUMMARY_MAX_AGE_HOURS ?? 72) * 3_600_000
 
-function linesOf(order: any): OrderSummaryLine[] {
+/** Order lines with their customer-facing names in the order's locale (orders placed before the 2026-12 rename read the new names too). */
+function linesOf(order: any, locale: NameLocale): OrderSummaryLine[] {
   return (order.items ?? []).map((i: any) => {
     const unit = minor(i.unit_price)
     const qty = Number(i.quantity)
-    return { sku: i.variant_sku ?? i.metadata?.sku ?? '', title: i.product_title ?? i.title ?? '', qty, unit_minor: unit, total_minor: unit * qty,
+    const sku = i.variant_sku ?? i.metadata?.sku ?? ''
+    return { sku, title: lineTitle({ sku, qty, kind: i.metadata?.kind, addon_id: i.metadata?.addon_id }, locale, i.title ?? i.product_title ?? ''), ...lineFormula(sku), qty, unit_minor: unit, total_minor: unit * qty,
       ...(i.metadata?.kind ? { kind: i.metadata.kind } : {}), ...(i.metadata?.addon_id ? { addon_id: i.metadata.addon_id } : {}), ...(i.metadata?.recurring !== undefined ? { recurring: !!i.metadata.recurring } : {}) }
   })
 }
@@ -46,13 +51,14 @@ export async function orderSummary(container: any, ref: string, now = new Date()
   if (!o || !dr) throw new DrError('order_not_found', 'order not found', 404)
   if (now.getTime() - new Date(o.created_at).getTime() > summaryMaxAgeMs()) throw new DrError('order_summary_expired', 'this confirmation link has expired', 410)
 
-  const lines = linesOf(o)
+  const loc = nameLocale(dr.locale, dr.market)
+  const lines = linesOf(o, loc)
   const total = dr.total_minor ?? minor(o.total)
   let subscription: OrderSummary['subscription'] = null
   if (dr.subscription_id) {
     const [s] = await container.resolve('dr_subscription').listDrSubscriptions({ id: dr.subscription_id })
     if (s) {
-      const sl = subscriptionLines(s)
+      const sl = titledLines(s, subscriptionLines(s))
       subscription = {
         id: s.id, status: s.status, next_charge_at: s.next_charge_at ? new Date(s.next_charge_at).toISOString() : null,
         amount_minor: linesTotal(sl) + s.shipping_minor, cadence_days: s.cadence_days, items: s.items,
@@ -63,7 +69,7 @@ export async function orderSummary(container: any, ref: string, now = new Date()
   const children: OrderSummary['post_purchase_orders'] = []
   for (const id of Object.values<string>(dr.post_purchase ?? {})) {
     const { data: c } = await q.graph({ entity: 'order', fields: ['id', 'items.*', 'total', 'metadata'], filters: { id } })
-    if (c[0]) children.push({ order_id: c[0].id, order_display_id: c[0].metadata?.dr?.display_id, total_minor: c[0].metadata?.dr?.total_minor ?? minor(c[0].total), lines: linesOf(c[0]) })
+    if (c[0]) children.push({ order_id: c[0].id, order_display_id: c[0].metadata?.dr?.display_id, total_minor: c[0].metadata?.dr?.total_minor ?? minor(c[0].total), lines: linesOf(c[0], loc) })
   }
   const a = o.shipping_address ?? {}
   return {
@@ -71,7 +77,7 @@ export async function orderSummary(container: any, ref: string, now = new Date()
     email_masked: maskEmail(o.email), lines,
     subtotal_minor: lines.reduce((n, l) => n + l.total_minor, 0), shipping_minor: minor(o.shipping_total), discount_minor: minor(o.discount_total),
     total_minor: total, tax_included_minor: vatIncluded(total, vatRate(dr.market)),
-    offer: { offer_id: dr.offer?.offer_id, version: dr.offer?.version, tier_id: dr.offer?.tier_id, purchase: dr.offer?.purchase },
+    offer: { offer_id: dr.offer?.offer_id, version: dr.offer?.version, tier_id: dr.offer?.tier_id, purchase: dr.offer?.purchase, formula_generation: dr.formula_generation ?? dr.offer?.snapshot?.formula_generation ?? 1, ...(offerTitle(dr.offer?.offer_id, loc) ? { title: offerTitle(dr.offer?.offer_id, loc)! } : {}) },
     ...(dr.funnel_id ? { funnel_id: dr.funnel_id } : {}),
     shipping_address: { first_name: a.first_name ?? '', last_name: a.last_name ?? '', address_1: a.address_1 ?? '', ...(a.address_2 ? { address_2: a.address_2 } : {}), postal_code: a.postal_code ?? '', city: a.city ?? '', ...(a.province ? { province: a.province } : {}), country_code: String(a.country_code ?? '').toLowerCase() },
     subscription, post_purchase_orders: children, ...(dr.bonuses?.length ? { bonuses: dr.bonuses } : {}),

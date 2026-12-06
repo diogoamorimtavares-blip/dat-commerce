@@ -8,6 +8,7 @@ import { getFunnel } from './funnels'
 import { DrError } from './offers'
 import { createRenewalOrder } from './subscriptions'
 import { safeEqual } from './safe-equal'
+import { nameLocale, offerTitle, postPurchaseTitle, type NameLocale } from '../../contracts/naming'
 
 const units = (items: { qty: number }[]) => items.reduce((n, i) => n + i.qty, 0)
 const oneTimeTotal = (t: OfferTier) => t.one_time!.price_minor + t.one_time!.shipping_minor
@@ -27,7 +28,7 @@ export function postPurchaseTier(offer: OfferVersion, index: number): OfferTier 
 }
 
 /** The exact terms a step is charged at (price + shipping of the tier's one-time block) — the ONLY source the storefront may display. */
-export function postPurchaseStep(offer: OfferVersion, index: number): PostPurchaseStep | null {
+export function postPurchaseStep(offer: OfferVersion, index: number, locale: NameLocale = 'en'): PostPurchaseStep | null {
   const tier = postPurchaseTier(offer, index)
   if (!tier?.one_time) return null
   const t = tier.one_time
@@ -38,6 +39,7 @@ export function postPurchaseStep(offer: OfferVersion, index: number): PostPurcha
     index, offer_id: offer.offer_id, offer_version: offer.version, tier_id: tier.tier_id, purchase: 'one_time', currency: 'EUR',
     items: t.items, units: units(t.items), price_minor: t.price_minor, shipping_minor: t.shipping_minor, total_minor: t.price_minor + t.shipping_minor,
     ...(ref > t.price_minor ? { compare_at_minor: ref } : {}),
+    title: postPurchaseTitle(t.items, locale),
   }
 }
 
@@ -54,7 +56,7 @@ export async function stepsForOrderMeta(container: any, dr: any): Promise<PostPu
   const out: PostPurchaseStep[] = []
   for (const [i, id] of ids.entries()) {
     const offer = await getOffer(container, id).catch(() => null)
-    const s = offer && postPurchaseStep(offer, i)
+    const s = offer && postPurchaseStep(offer, i, nameLocale(dr.locale, dr.market))
     if (s) out.push(s)
   }
   return out
@@ -142,11 +144,13 @@ export async function acceptPostPurchase(container: any, orderId: string, req: P
   if (!r.ok) return { status: r.requires_action ? 'requires_action' : 'failed', error_code: r.error_code }
   const pseudo = { market: dr.market, locale: dr.locale, email: parent.email, customer_id: parent.customer_id, shipping_address: { ...a, country_code: a.country_code }, items: charge.items, shipping_minor: charge.shipping_minor,
     offer_id: offer.offer_id, offer_version: offer.version, tier_id: req.tier_id, attribution_id: dr.attribution_id, attribution: dr.attribution, experiment: dr.experiment, payment_provider: dr.payment_provider, seller_entity: dr.seller_entity, test: !!dr.test, controlled_test: !!dr.controlled_test, id: '' }
-  const order = await createRenewalOrder(container, pseudo, 0, charge.price_minor, r.reference!, new Date(), { is_renewal: false, renewal_index: 0, subscription_id: undefined, parent_order_id: orderId, post_purchase: true, one_off: true, payment_method_ref: dr.payment_method_ref })
+  const order = await createRenewalOrder(container, pseudo, 0, charge.price_minor, r.reference!, new Date(), { is_renewal: false, renewal_index: 0, subscription_id: undefined, parent_order_id: orderId, parent_display_id: dr.display_id, post_purchase: true, one_off: true, payment_method_ref: dr.payment_method_ref })
   const mod = container.resolve('order')
   await mod.updateOrders(orderId, { metadata: { ...parent.metadata, dr: { ...dr,
     post_purchase: { ...(dr.post_purchase ?? {}), [req.idempotency_key]: order.id },
     post_purchase_charged: { ...(dr.post_purchase_charged ?? {}), [req.idempotency_key]: total } } } })
-  await emitLifecycle(container, { name: 'Post Purchase Accepted', market: dr.market, locale: dr.locale, customer: { id: parent.customer_id ?? '', email: parent.email, marketing_consent: !!dr.marketing_consent }, order_id: order.id, ...(dr.test ? { test: true } : {}), ...(dr.controlled_test ? { controlled_test: true } : {}), value_minor: total, currency: 'EUR', attribution_id: dr.attribution_id, event_id: `pp:${orderId}:${req.idempotency_key}` })
+  await emitLifecycle(container, { name: 'Post Purchase Accepted', market: dr.market, locale: dr.locale, customer: { id: parent.customer_id ?? '', email: parent.email, marketing_consent: !!dr.marketing_consent }, order_id: order.id, ...(dr.test ? { test: true } : {}), ...(dr.controlled_test ? { controlled_test: true } : {}), value_minor: total, currency: 'EUR', attribution_id: dr.attribution_id, event_id: `pp:${orderId}:${req.idempotency_key}`,
+    offer: { offer_id: offer.offer_id, version: offer.version, tier_id: req.tier_id, purchase: 'one_time', ...(offerTitle(offer.offer_id, nameLocale(dr.locale, dr.market)) ? { title: offerTitle(offer.offer_id, nameLocale(dr.locale, dr.market))! } : {}) },
+    ...((order as any).event_items ? { items: (order as any).event_items } : {}) })
   return { status: 'completed', order_id: order.id, order_display_id: (order as any).metadata?.dr?.display_id, charged_minor: total, currency: 'EUR' }
 }

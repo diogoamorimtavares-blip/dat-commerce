@@ -23,7 +23,9 @@ export interface FulfilmentAddress {
 
 export interface FulfilmentLine {
   external_line_id: string         // Medusa line item id (stable across re-sends)
-  sku: string                      // = Supply channel_sku_map.external_sku → warehouse_skus.sku
+  sku: string                      // = Supply channel_sku_map.external_sku → warehouse_skus.sku — the pouch that SHIPS: the product's active formula SKU
+  /** Set when the order line was sold under another formula SKU (e.g. an F1 subscription renewing after Formula 2 went live). */
+  ordered_sku?: string
   title?: string
   qty: number
   unit_minor: number
@@ -54,6 +56,9 @@ export interface FulfilmentOrder {
   total_minor: number
   tax_included_minor: number
   payment: { provider: string; reference: string; seller_entity?: string }
+  /** One-click post-purchase add-on order (2026-12-06): pack it in the SAME parcel as this parent order (`medusa:<parent order id>`),
+   *  no extra postage (the add-on order's shipping_minor is 0). Also tagged `post-purchase` + `ship-with:<parent display id>`. */
+  ship_with_external_id?: string
   tags: string[]                   // e.g. ["dat-commerce", "dr", "subscription", "renewal-2"]
 }
 

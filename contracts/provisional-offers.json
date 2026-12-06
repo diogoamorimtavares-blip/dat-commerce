@@ -1,8 +1,386 @@
 {
- "_note": "PROVISIONAL v4 \u2014 OWNER DECISION 2026-12-06: every NEW subscription renews every 28 DAYS (all offers, all tiers; existing subscriptions keep the cadence they were sold with) with the SAME quantity as the pack bought (1/3/5 pouches; 3 and 5 pouches = explicit owner override renewal.multi_user=true). Ladder Buy 1 / Buy 2 Get 1 free / Buy 3 Get 2 free, prices unchanged from v3. Add-ons (opt-in, never pre-selected): the complement product (the OTHER product, 1 pouch) 13.60 first order and every renewal; shipping protection (RIT-SHIP-PROTECT) 4.95 first order and every renewal. Digital guide = tiers 2+1 and 3+2, first order only. Shipping is ALWAYS free (every tier, one-time and subscription, first order and renewals; owner 2026-12-06 \u2014 the 1x one-time 3.90 is gone). Prices EUR minor units, VAT-inclusive (VAT ignored for now, owner). order_bump_offer_ids kept for old clients only.",
+ "_note": "PROVISIONAL v6 / FORMULA 2 (2026-12-06, owner: the pouches shipping from today ARE Formula 2). `offers` = the SERVED versions: ritora-relax@6, ritora-metabolism@6, ritora-routine@6, ritora-pp-relax@2, ritora-pp-metabolism@2 \u2014 identical terms to the Formula 1 versions (prices, 28-day cadence, free shipping, guide on 2+1 / 3+2, complement 13.60 first / 24.99 refill, protection 4.95, P20 post-purchase 29.99 / 12.99) with every pouch SKU replaced by its Formula 2 SKU (RIT-RELAX-POUCH-30-F2 / RIT-METAB-POUCH-30-F2) and formula_generation 2. Served while RITORA_F2_ACTIVE includes the product (unset = relax,metabolism ON; the routine needs both); otherwise the latest Formula 1 version in `formula1_offers` (seeded too, never served while F2 is on; exact versions always resolve for orders / subscriptions). Storefronts read `offers` only and skip presentation 'post_purchase'. F1 note: PROVISIONAL v5 (2026-12-06, brand sprint) \u2014 ritora-relax@5 and ritora-metabolism@5 are v4 UNCHANGED (pack prices, tiers, 28-day cadence, free shipping, guide on 2+1 / 3+2, protection 4.95) except (a) OWNER DECISION 2026-12-06 (brand sprint): the complement add-on (complement-relax / complement-metabolism, 1 pouch) stays 13.60 on the first order and renews at 24.99 per refill (was 13.60) \u2014 subscriptions sold on v4 keep 13.60 (lines snapshotted) \u2014 and (b) post_purchase_offer_ids, which now name the one-click post-purchase offer of the OTHER protocol twice: step 0 (upsell) = its default tier '2x' (2 pouches, 29.99 one-time), step 1 (downsell after a decline) = its cheapest tier '1x' (1 pouch, 12.99). Owner spec \u00a711 P20. ritora-pp-relax@1 / ritora-pp-metabolism@1 are presentation 'post_purchase': sold ONLY as a post-purchase step on an order whose list names them (never listed by GET /store/dr/offers, refused by checkout sessions; storefronts must skip presentation 'post_purchase'); one-time, no subscription, free shipping (added to the paid order's shipment, no extra postage). ritora-routine stays @4 (no post-purchase). Previous note (v4): PROVISIONAL v4 \u2014 OWNER DECISION 2026-12-06: every NEW subscription renews every 28 DAYS (all offers, all tiers; existing subscriptions keep the cadence they were sold with) with the SAME quantity as the pack bought (1/3/5 pouches; 3 and 5 pouches = explicit owner override renewal.multi_user=true). Ladder Buy 1 / Buy 2 Get 1 free / Buy 3 Get 2 free, prices unchanged from v3. Add-ons (opt-in, never pre-selected): the complement product (the OTHER product, 1 pouch) 13.60 first order and every renewal; shipping protection (RIT-SHIP-PROTECT) 4.95 first order and every renewal. Digital guide = tiers 2+1 and 3+2, first order only. Shipping is ALWAYS free (every tier, one-time and subscription, first order and renewals; owner 2026-12-06 \u2014 the 1x one-time 3.90 is gone). Prices EUR minor units, VAT-inclusive (VAT ignored for now, owner). order_bump_offer_ids kept for old clients only.",
  "offers": [
   {
-   "version": 4,
+   "version": 6,
+   "status": "provisional",
+   "brand": "ritora",
+   "markets": [
+    "es",
+    "fr"
+   ],
+   "currency": "EUR",
+   "default_purchase": "subscription",
+   "bonuses": [
+    {
+     "bonus_id": "guide-routine",
+     "kind": "digital_guide",
+     "first_order_only": true,
+     "tier_ids": [
+      "2+1",
+      "3+2"
+     ]
+    }
+   ],
+   "post_purchase_offer_ids": [
+    "ritora-pp-metabolism",
+    "ritora-pp-metabolism"
+   ],
+   "offer_id": "ritora-relax",
+   "presentation": "pack_ladder",
+   "products": [
+    "ritora-relax"
+   ],
+   "tiers": [
+    {
+     "tier_id": "1x",
+     "label_key": "tier.buy1",
+     "is_default": false,
+     "supply_days": 30,
+     "subscription": {
+      "acquisition": {
+       "items": [
+        {
+         "sku": "RIT-RELAX-POUCH-30-F2",
+         "qty": 1
+        }
+       ],
+       "price_minor": 3299,
+       "compare_at_minor": 3999,
+       "shipping_minor": 0
+      },
+      "renewal": {
+       "items": [
+        {
+         "sku": "RIT-RELAX-POUCH-30-F2",
+         "qty": 1
+        }
+       ],
+       "price_minor": 3799,
+       "shipping_minor": 0,
+       "cadence_days": 28,
+       "multi_user": false
+      }
+     },
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-RELAX-POUCH-30-F2",
+        "qty": 1
+       }
+      ],
+      "price_minor": 3999,
+      "shipping_minor": 0
+     }
+    },
+    {
+     "tier_id": "2+1",
+     "label_key": "tier.buy2get1",
+     "is_default": true,
+     "supply_days": 90,
+     "subscription": {
+      "acquisition": {
+       "items": [
+        {
+         "sku": "RIT-RELAX-POUCH-30-F2",
+         "qty": 3
+        }
+       ],
+       "price_minor": 4999,
+       "compare_at_minor": 7499,
+       "shipping_minor": 0
+      },
+      "renewal": {
+       "items": [
+        {
+         "sku": "RIT-RELAX-POUCH-30-F2",
+         "qty": 3
+        }
+       ],
+       "price_minor": 6999,
+       "shipping_minor": 0,
+       "cadence_days": 28,
+       "multi_user": true
+      }
+     },
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-RELAX-POUCH-30-F2",
+        "qty": 3
+       }
+      ],
+      "price_minor": 7499,
+      "shipping_minor": 0
+     }
+    },
+    {
+     "tier_id": "3+2",
+     "label_key": "tier.buy3get2",
+     "is_default": false,
+     "supply_days": 150,
+     "subscription": {
+      "acquisition": {
+       "items": [
+        {
+         "sku": "RIT-RELAX-POUCH-30-F2",
+         "qty": 5
+        }
+       ],
+       "price_minor": 6799,
+       "compare_at_minor": 10999,
+       "shipping_minor": 0
+      },
+      "renewal": {
+       "items": [
+        {
+         "sku": "RIT-RELAX-POUCH-30-F2",
+         "qty": 5
+        }
+       ],
+       "price_minor": 9999,
+       "shipping_minor": 0,
+       "cadence_days": 28,
+       "multi_user": true
+      }
+     },
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-RELAX-POUCH-30-F2",
+        "qty": 5
+       }
+      ],
+      "price_minor": 10999,
+      "shipping_minor": 0
+     }
+    }
+   ],
+   "addons": [
+    {
+     "addon_id": "complement-metabolism",
+     "kind": "product",
+     "sku": "RIT-METAB-POUCH-30-F2",
+     "qty": 1,
+     "acquisition": {
+      "price_minor": 1360,
+      "compare_at_minor": 3999
+     },
+     "renewal": {
+      "price_minor": 2499
+     },
+     "recurring_on_subscription": true
+    },
+    {
+     "addon_id": "shipping-protection",
+     "kind": "protection",
+     "sku": "RIT-SHIP-PROTECT",
+     "qty": 1,
+     "acquisition": {
+      "price_minor": 495
+     },
+     "renewal": {
+      "price_minor": 495
+     },
+     "recurring_on_subscription": true
+    }
+   ],
+   "order_bump_offer_ids": [
+    "ritora-metabolism"
+   ],
+   "formula_generation": 2
+  },
+  {
+   "version": 6,
+   "status": "provisional",
+   "brand": "ritora",
+   "markets": [
+    "es",
+    "fr"
+   ],
+   "currency": "EUR",
+   "default_purchase": "subscription",
+   "bonuses": [
+    {
+     "bonus_id": "guide-routine",
+     "kind": "digital_guide",
+     "first_order_only": true,
+     "tier_ids": [
+      "2+1",
+      "3+2"
+     ]
+    }
+   ],
+   "post_purchase_offer_ids": [
+    "ritora-pp-relax",
+    "ritora-pp-relax"
+   ],
+   "offer_id": "ritora-metabolism",
+   "presentation": "pack_ladder",
+   "products": [
+    "ritora-metabolism"
+   ],
+   "tiers": [
+    {
+     "tier_id": "1x",
+     "label_key": "tier.buy1",
+     "is_default": false,
+     "supply_days": 30,
+     "subscription": {
+      "acquisition": {
+       "items": [
+        {
+         "sku": "RIT-METAB-POUCH-30-F2",
+         "qty": 1
+        }
+       ],
+       "price_minor": 3299,
+       "compare_at_minor": 3999,
+       "shipping_minor": 0
+      },
+      "renewal": {
+       "items": [
+        {
+         "sku": "RIT-METAB-POUCH-30-F2",
+         "qty": 1
+        }
+       ],
+       "price_minor": 3799,
+       "shipping_minor": 0,
+       "cadence_days": 28,
+       "multi_user": false
+      }
+     },
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-METAB-POUCH-30-F2",
+        "qty": 1
+       }
+      ],
+      "price_minor": 3999,
+      "shipping_minor": 0
+     }
+    },
+    {
+     "tier_id": "2+1",
+     "label_key": "tier.buy2get1",
+     "is_default": true,
+     "supply_days": 90,
+     "subscription": {
+      "acquisition": {
+       "items": [
+        {
+         "sku": "RIT-METAB-POUCH-30-F2",
+         "qty": 3
+        }
+       ],
+       "price_minor": 4999,
+       "compare_at_minor": 7499,
+       "shipping_minor": 0
+      },
+      "renewal": {
+       "items": [
+        {
+         "sku": "RIT-METAB-POUCH-30-F2",
+         "qty": 3
+        }
+       ],
+       "price_minor": 6999,
+       "shipping_minor": 0,
+       "cadence_days": 28,
+       "multi_user": true
+      }
+     },
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-METAB-POUCH-30-F2",
+        "qty": 3
+       }
+      ],
+      "price_minor": 7499,
+      "shipping_minor": 0
+     }
+    },
+    {
+     "tier_id": "3+2",
+     "label_key": "tier.buy3get2",
+     "is_default": false,
+     "supply_days": 150,
+     "subscription": {
+      "acquisition": {
+       "items": [
+        {
+         "sku": "RIT-METAB-POUCH-30-F2",
+         "qty": 5
+        }
+       ],
+       "price_minor": 6799,
+       "compare_at_minor": 10999,
+       "shipping_minor": 0
+      },
+      "renewal": {
+       "items": [
+        {
+         "sku": "RIT-METAB-POUCH-30-F2",
+         "qty": 5
+        }
+       ],
+       "price_minor": 9999,
+       "shipping_minor": 0,
+       "cadence_days": 28,
+       "multi_user": true
+      }
+     },
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-METAB-POUCH-30-F2",
+        "qty": 5
+       }
+      ],
+      "price_minor": 10999,
+      "shipping_minor": 0
+     }
+    }
+   ],
+   "addons": [
+    {
+     "addon_id": "complement-relax",
+     "kind": "product",
+     "sku": "RIT-RELAX-POUCH-30-F2",
+     "qty": 1,
+     "acquisition": {
+      "price_minor": 1360,
+      "compare_at_minor": 3999
+     },
+     "renewal": {
+      "price_minor": 2499
+     },
+     "recurring_on_subscription": true
+    },
+    {
+     "addon_id": "shipping-protection",
+     "kind": "protection",
+     "sku": "RIT-SHIP-PROTECT",
+     "qty": 1,
+     "acquisition": {
+      "price_minor": 495
+     },
+     "renewal": {
+      "price_minor": 495
+     },
+     "recurring_on_subscription": true
+    }
+   ],
+   "order_bump_offer_ids": [
+    "ritora-relax"
+   ],
+   "formula_generation": 2
+  },
+  {
+   "version": 6,
    "status": "provisional",
    "brand": "ritora",
    "markets": [
@@ -23,6 +401,332 @@
     }
    ],
    "post_purchase_offer_ids": [],
+   "offer_id": "ritora-routine",
+   "presentation": "routine",
+   "products": [
+    "ritora-relax",
+    "ritora-metabolism"
+   ],
+   "tiers": [
+    {
+     "tier_id": "1x",
+     "label_key": "tier.buy1",
+     "is_default": false,
+     "supply_days": 30,
+     "subscription": {
+      "acquisition": {
+       "items": [
+        {
+         "sku": "RIT-RELAX-POUCH-30-F2",
+         "qty": 1
+        },
+        {
+         "sku": "RIT-METAB-POUCH-30-F2",
+         "qty": 1
+        }
+       ],
+       "price_minor": 5499,
+       "compare_at_minor": 6999,
+       "shipping_minor": 0
+      },
+      "renewal": {
+       "items": [
+        {
+         "sku": "RIT-RELAX-POUCH-30-F2",
+         "qty": 1
+        },
+        {
+         "sku": "RIT-METAB-POUCH-30-F2",
+         "qty": 1
+        }
+       ],
+       "price_minor": 6499,
+       "shipping_minor": 0,
+       "cadence_days": 28,
+       "multi_user": false
+      }
+     },
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-RELAX-POUCH-30-F2",
+        "qty": 1
+       },
+       {
+        "sku": "RIT-METAB-POUCH-30-F2",
+        "qty": 1
+       }
+      ],
+      "price_minor": 6999,
+      "shipping_minor": 0
+     }
+    },
+    {
+     "tier_id": "2+1",
+     "label_key": "tier.buy2get1",
+     "is_default": true,
+     "supply_days": 90,
+     "subscription": {
+      "acquisition": {
+       "items": [
+        {
+         "sku": "RIT-RELAX-POUCH-30-F2",
+         "qty": 3
+        },
+        {
+         "sku": "RIT-METAB-POUCH-30-F2",
+         "qty": 3
+        }
+       ],
+       "price_minor": 8999,
+       "compare_at_minor": 13499,
+       "shipping_minor": 0
+      },
+      "renewal": {
+       "items": [
+        {
+         "sku": "RIT-RELAX-POUCH-30-F2",
+         "qty": 3
+        },
+        {
+         "sku": "RIT-METAB-POUCH-30-F2",
+         "qty": 3
+        }
+       ],
+       "price_minor": 12499,
+       "shipping_minor": 0,
+       "cadence_days": 28,
+       "multi_user": true
+      }
+     },
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-RELAX-POUCH-30-F2",
+        "qty": 3
+       },
+       {
+        "sku": "RIT-METAB-POUCH-30-F2",
+        "qty": 3
+       }
+      ],
+      "price_minor": 13499,
+      "shipping_minor": 0
+     }
+    },
+    {
+     "tier_id": "3+2",
+     "label_key": "tier.buy3get2",
+     "is_default": false,
+     "supply_days": 150,
+     "subscription": {
+      "acquisition": {
+       "items": [
+        {
+         "sku": "RIT-RELAX-POUCH-30-F2",
+         "qty": 5
+        },
+        {
+         "sku": "RIT-METAB-POUCH-30-F2",
+         "qty": 5
+        }
+       ],
+       "price_minor": 11999,
+       "compare_at_minor": 19999,
+       "shipping_minor": 0
+      },
+      "renewal": {
+       "items": [
+        {
+         "sku": "RIT-RELAX-POUCH-30-F2",
+         "qty": 5
+        },
+        {
+         "sku": "RIT-METAB-POUCH-30-F2",
+         "qty": 5
+        }
+       ],
+       "price_minor": 17999,
+       "shipping_minor": 0,
+       "cadence_days": 28,
+       "multi_user": true
+      }
+     },
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-RELAX-POUCH-30-F2",
+        "qty": 5
+       },
+       {
+        "sku": "RIT-METAB-POUCH-30-F2",
+        "qty": 5
+       }
+      ],
+      "price_minor": 19999,
+      "shipping_minor": 0
+     }
+    }
+   ],
+   "addons": [
+    {
+     "addon_id": "shipping-protection",
+     "kind": "protection",
+     "sku": "RIT-SHIP-PROTECT",
+     "qty": 1,
+     "acquisition": {
+      "price_minor": 495
+     },
+     "renewal": {
+      "price_minor": 495
+     },
+     "recurring_on_subscription": true
+    }
+   ],
+   "order_bump_offer_ids": [],
+   "formula_generation": 2
+  },
+  {
+   "version": 2,
+   "status": "provisional",
+   "brand": "ritora",
+   "markets": [
+    "es",
+    "fr"
+   ],
+   "currency": "EUR",
+   "default_purchase": "one_time",
+   "bonuses": [],
+   "post_purchase_offer_ids": [],
+   "offer_id": "ritora-pp-metabolism",
+   "presentation": "post_purchase",
+   "products": [
+    "ritora-metabolism"
+   ],
+   "tiers": [
+    {
+     "tier_id": "2x",
+     "label_key": "tier.pp.two",
+     "is_default": true,
+     "supply_days": 60,
+     "subscription": null,
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-METAB-POUCH-30-F2",
+        "qty": 2
+       }
+      ],
+      "price_minor": 2999,
+      "shipping_minor": 0
+     }
+    },
+    {
+     "tier_id": "1x",
+     "label_key": "tier.pp.one",
+     "is_default": false,
+     "supply_days": 30,
+     "subscription": null,
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-METAB-POUCH-30-F2",
+        "qty": 1
+       }
+      ],
+      "price_minor": 1299,
+      "shipping_minor": 0
+     }
+    }
+   ],
+   "addons": [],
+   "order_bump_offer_ids": [],
+   "formula_generation": 2
+  },
+  {
+   "version": 2,
+   "status": "provisional",
+   "brand": "ritora",
+   "markets": [
+    "es",
+    "fr"
+   ],
+   "currency": "EUR",
+   "default_purchase": "one_time",
+   "bonuses": [],
+   "post_purchase_offer_ids": [],
+   "offer_id": "ritora-pp-relax",
+   "presentation": "post_purchase",
+   "products": [
+    "ritora-relax"
+   ],
+   "tiers": [
+    {
+     "tier_id": "2x",
+     "label_key": "tier.pp.two",
+     "is_default": true,
+     "supply_days": 60,
+     "subscription": null,
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-RELAX-POUCH-30-F2",
+        "qty": 2
+       }
+      ],
+      "price_minor": 2999,
+      "shipping_minor": 0
+     }
+    },
+    {
+     "tier_id": "1x",
+     "label_key": "tier.pp.one",
+     "is_default": false,
+     "supply_days": 30,
+     "subscription": null,
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-RELAX-POUCH-30-F2",
+        "qty": 1
+       }
+      ],
+      "price_minor": 1299,
+      "shipping_minor": 0
+     }
+    }
+   ],
+   "addons": [],
+   "order_bump_offer_ids": [],
+   "formula_generation": 2
+  }
+ ],
+ "formula1_offers": [
+  {
+   "version": 5,
+   "status": "provisional",
+   "brand": "ritora",
+   "markets": [
+    "es",
+    "fr"
+   ],
+   "currency": "EUR",
+   "default_purchase": "subscription",
+   "bonuses": [
+    {
+     "bonus_id": "guide-routine",
+     "kind": "digital_guide",
+     "first_order_only": true,
+     "tier_ids": [
+      "2+1",
+      "3+2"
+     ]
+    }
+   ],
+   "post_purchase_offer_ids": [
+    "ritora-pp-metabolism",
+    "ritora-pp-metabolism"
+   ],
    "offer_id": "ritora-relax",
    "presentation": "pack_ladder",
    "products": [
@@ -164,7 +868,7 @@
       "compare_at_minor": 3999
      },
      "renewal": {
-      "price_minor": 1360
+      "price_minor": 2499
      },
      "recurring_on_subscription": true
     },
@@ -187,7 +891,7 @@
    ]
   },
   {
-   "version": 4,
+   "version": 5,
    "status": "provisional",
    "brand": "ritora",
    "markets": [
@@ -207,7 +911,10 @@
      ]
     }
    ],
-   "post_purchase_offer_ids": [],
+   "post_purchase_offer_ids": [
+    "ritora-pp-relax",
+    "ritora-pp-relax"
+   ],
    "offer_id": "ritora-metabolism",
    "presentation": "pack_ladder",
    "products": [
@@ -349,7 +1056,7 @@
       "compare_at_minor": 3999
      },
      "renewal": {
-      "price_minor": 1360
+      "price_minor": 2499
      },
      "recurring_on_subscription": true
     },
@@ -575,6 +1282,118 @@
      "recurring_on_subscription": true
     }
    ],
+   "order_bump_offer_ids": []
+  },
+  {
+   "version": 1,
+   "status": "provisional",
+   "brand": "ritora",
+   "markets": [
+    "es",
+    "fr"
+   ],
+   "currency": "EUR",
+   "default_purchase": "one_time",
+   "bonuses": [],
+   "post_purchase_offer_ids": [],
+   "offer_id": "ritora-pp-metabolism",
+   "presentation": "post_purchase",
+   "products": [
+    "ritora-metabolism"
+   ],
+   "tiers": [
+    {
+     "tier_id": "2x",
+     "label_key": "tier.pp.two",
+     "is_default": true,
+     "supply_days": 60,
+     "subscription": null,
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-METAB-POUCH-30",
+        "qty": 2
+       }
+      ],
+      "price_minor": 2999,
+      "shipping_minor": 0
+     }
+    },
+    {
+     "tier_id": "1x",
+     "label_key": "tier.pp.one",
+     "is_default": false,
+     "supply_days": 30,
+     "subscription": null,
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-METAB-POUCH-30",
+        "qty": 1
+       }
+      ],
+      "price_minor": 1299,
+      "shipping_minor": 0
+     }
+    }
+   ],
+   "addons": [],
+   "order_bump_offer_ids": []
+  },
+  {
+   "version": 1,
+   "status": "provisional",
+   "brand": "ritora",
+   "markets": [
+    "es",
+    "fr"
+   ],
+   "currency": "EUR",
+   "default_purchase": "one_time",
+   "bonuses": [],
+   "post_purchase_offer_ids": [],
+   "offer_id": "ritora-pp-relax",
+   "presentation": "post_purchase",
+   "products": [
+    "ritora-relax"
+   ],
+   "tiers": [
+    {
+     "tier_id": "2x",
+     "label_key": "tier.pp.two",
+     "is_default": true,
+     "supply_days": 60,
+     "subscription": null,
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-RELAX-POUCH-30",
+        "qty": 2
+       }
+      ],
+      "price_minor": 2999,
+      "shipping_minor": 0
+     }
+    },
+    {
+     "tier_id": "1x",
+     "label_key": "tier.pp.one",
+     "is_default": false,
+     "supply_days": 30,
+     "subscription": null,
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-RELAX-POUCH-30",
+        "qty": 1
+       }
+      ],
+      "price_minor": 1299,
+      "shipping_minor": 0
+     }
+    }
+   ],
+   "addons": [],
    "order_bump_offer_ids": []
   }
  ]
