@@ -3,6 +3,7 @@ import type { OrderSummary, OrderSummaryLine } from '../../contracts/store-api'
 import { DrError, vatIncluded } from './offers'
 import { vatRate } from './brand'
 import { stepsForOrderMeta } from './post-purchase'
+import { linesTotal, subscriptionLines } from './addons'
 
 const minor = (v: unknown) => Math.round(Number(v ?? 0) * 100)
 
@@ -19,7 +20,8 @@ function linesOf(order: any): OrderSummaryLine[] {
   return (order.items ?? []).map((i: any) => {
     const unit = minor(i.unit_price)
     const qty = Number(i.quantity)
-    return { sku: i.variant_sku ?? i.metadata?.sku ?? '', title: i.product_title ?? i.title ?? '', qty, unit_minor: unit, total_minor: unit * qty }
+    return { sku: i.variant_sku ?? i.metadata?.sku ?? '', title: i.product_title ?? i.title ?? '', qty, unit_minor: unit, total_minor: unit * qty,
+      ...(i.metadata?.kind ? { kind: i.metadata.kind } : {}), ...(i.metadata?.addon_id ? { addon_id: i.metadata.addon_id } : {}), ...(i.metadata?.recurring !== undefined ? { recurring: !!i.metadata.recurring } : {}) }
   })
 }
 
@@ -49,10 +51,13 @@ export async function orderSummary(container: any, ref: string, now = new Date()
   let subscription: OrderSummary['subscription'] = null
   if (dr.subscription_id) {
     const [s] = await container.resolve('dr_subscription').listDrSubscriptions({ id: dr.subscription_id })
-    if (s) subscription = {
-      id: s.id, status: s.status, next_charge_at: s.next_charge_at ? new Date(s.next_charge_at).toISOString() : null,
-      amount_minor: s.renewal_price_minor + s.shipping_minor, cadence_days: s.cadence_days, items: s.items,
-      units: (s.items ?? []).reduce((n: number, i: any) => n + i.qty, 0),
+    if (s) {
+      const sl = subscriptionLines(s)
+      subscription = {
+        id: s.id, status: s.status, next_charge_at: s.next_charge_at ? new Date(s.next_charge_at).toISOString() : null,
+        amount_minor: linesTotal(sl) + s.shipping_minor, cadence_days: s.cadence_days, items: s.items,
+        units: (s.items ?? []).reduce((n: number, i: any) => n + i.qty, 0), lines: sl,
+      }
     }
   }
   const children: OrderSummary['post_purchase_orders'] = []
@@ -69,7 +74,7 @@ export async function orderSummary(container: any, ref: string, now = new Date()
     offer: { offer_id: dr.offer?.offer_id, version: dr.offer?.version, tier_id: dr.offer?.tier_id, purchase: dr.offer?.purchase },
     ...(dr.funnel_id ? { funnel_id: dr.funnel_id } : {}),
     shipping_address: { first_name: a.first_name ?? '', last_name: a.last_name ?? '', address_1: a.address_1 ?? '', ...(a.address_2 ? { address_2: a.address_2 } : {}), postal_code: a.postal_code ?? '', city: a.city ?? '', ...(a.province ? { province: a.province } : {}), country_code: String(a.country_code ?? '').toLowerCase() },
-    subscription, post_purchase_orders: children,
+    subscription, post_purchase_orders: children, ...(dr.bonuses?.length ? { bonuses: dr.bonuses } : {}),
     purchase_event_id: dr.purchase_event_id ?? `purchase:${o.id}`, ...(dr.subscription_id ? { subscribe_event_id: `subscribe:${o.id}` } : {}),
     post_purchase: await stepsForOrderMeta(container, dr).catch(() => []),
     ...(dr.test ? { test: true } : {}), ...(dr.controlled_test ? { controlled_test: true } : {}),

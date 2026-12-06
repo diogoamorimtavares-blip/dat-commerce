@@ -165,8 +165,10 @@ export function adjustedCodes(cart: any): string[] {
 
 /** Renewal charge for subscription renewal `renewalIndex` (1-based): the save-offer discount first (next_discount_percent),
  *  then every snapshotted renewal promotion that still has cycles left. Never below zero. */
-export function renewalCharge(sub: { renewal_price_minor: number; shipping_minor: number; next_discount_percent?: number | null; items?: { qty: number }[]; renewal_promotions?: RenewalPromotion[] | null }, renewalIndex: number) {
-  const price = Number(sub.renewal_price_minor)
+export function renewalCharge(sub: { renewal_price_minor: number; shipping_minor: number; next_discount_percent?: number | null; items?: { qty: number }[]; renewal_promotions?: RenewalPromotion[] | null; lines?: { renewal_price_minor: number }[] | null }, renewalIndex: number) {
+  // Subscriptions since 2026-12-06 store every recurring line (pack + add-ons): the renewal goods are their sum.
+  // Older records have no lines: renewal_price_minor (the pack) is the whole renewal, exactly as before.
+  const price = Array.isArray(sub.lines) && sub.lines.length ? sub.lines.reduce((n, l) => n + Number(l.renewal_price_minor), 0) : Number(sub.renewal_price_minor)
   const ship = Number(sub.shipping_minor ?? 0)
   const save_minor = sub.next_discount_percent ? Math.round((price * sub.next_discount_percent) / 100) : 0
   let goods = Math.max(0, price - save_minor)

@@ -12,7 +12,10 @@ const DrSubscription = model.define('dr_subscription', {
   tier_id: model.text(),
   market: model.text().default('es'),
   locale: model.text().default('es-ES'),
-  items: model.json(),                     // {sku, qty}[]
+  items: model.json(),                     // {sku, qty}[] — the PACK
+  /** Every recurring line (SubscriptionLine[]: pack + add-ons), since 2026-12-06. null on older records = the pack only
+   *  (items × renewal_price_minor) — those records are never rewritten. */
+  lines: model.json().nullable(),
   renewal_price_minor: model.number(),
   shipping_minor: model.number().default(0),
   currency: model.text().default('EUR'),

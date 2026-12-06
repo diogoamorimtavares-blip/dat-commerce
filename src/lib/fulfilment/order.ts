@@ -1,5 +1,6 @@
 import { FULFILMENT_SCHEMA, type FulfilmentOrder } from '../../../contracts/fulfilment'
 import { DEFAULT_BRAND, brandDisplayId, getBrand } from '../brand'
+import { SERVICE_SKUS } from '../../../contracts/offer'
 
 const minor = (v: unknown) => Math.round(Number(v ?? 0) * 100)
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : new Date(0).toISOString())
@@ -10,7 +11,8 @@ export function buildFulfilmentOrder(o: any): FulfilmentOrder {
   const brandKey: string = d.brand ?? DEFAULT_BRAND
   const brand = getBrand(brandKey)
   const a = o.shipping_address ?? {}
-  const lines = (o.items ?? []).map((i: any) => ({
+  // service lines (shipping protection) are paid on the order but are not goods: never sent to the warehouse
+  const lines = (o.items ?? []).filter((i: any) => !SERVICE_SKUS.includes(i.variant_sku ?? i.metadata?.sku)).map((i: any) => ({
     external_line_id: String(i.id ?? `${i.variant_sku}:${i.unit_price}`),
     sku: i.variant_sku, title: i.title ?? i.product_title ?? undefined,
     qty: Number(i.quantity), unit_minor: minor(i.unit_price), is_gift: !!i.metadata?.is_gift || Number(i.unit_price) === 0,

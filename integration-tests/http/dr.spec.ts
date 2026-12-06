@@ -70,13 +70,13 @@ medusaIntegrationTestRunner({
     it('subscription checkout: next_payment disclosure, consent required + recorded, subscription created', async () => {
       const s = await api.post('/store/dr/checkout/sessions', { offer_id: 'ritora-relax', tier_id: '2+1', purchase: 'subscription', market: 'es', locale: 'es-ES', attribution: attribution(), experiment }, hdr())
       expect(s.data.quote.total_now_minor).toBe(4999)
-      expect(s.data.quote.next_payment).toMatchObject({ amount_minor: 6999, cadence_days: 30, units: 3 })
+      expect(s.data.quote.next_payment).toMatchObject({ amount_minor: 6999, cadence_days: 28, units: 3 })
       await api.patch(`/store/dr/checkout/sessions/${s.data.session_id}`, { email: 'x@example.com', shipping_address: addr }, hdr())
       await expect(api.post(`/store/dr/checkout/sessions/${s.data.session_id}/payment`, { provider: 'manual_test', idempotency_key: 'p' }, hdr())).rejects.toMatchObject({ response: { status: 422 } })
       const r = await buy({ purchase: 'subscription' })
       expect(r.complete.subscription_id).toBeTruthy()
       const sb = await sub(r.complete.subscription_id)
-      expect(sb).toMatchObject({ status: 'active', renewal_price_minor: 6999, cadence_days: 30, attribution_id: r.attr.attribution_id, offer_id: 'ritora-relax' })
+      expect(sb).toMatchObject({ status: 'active', renewal_price_minor: 6999, cadence_days: 28, attribution_id: r.attr.attribution_id, offer_id: 'ritora-relax' })
       expect(sb.consent.accepted).toBe(true); expect(sb.experiment.arm).toBe('A_storefront_pdp__standard_checkout')
       const log = await until(() => (getContainer().resolve('dr_event') as any).listDrEventLogs({ order_id: r.complete.order_id }), l => l.length >= 2)
       expect(log.map((e: any) => e.name)).toEqual(expect.arrayContaining(['Order Placed', 'Subscription Started']))
@@ -159,7 +159,7 @@ medusaIntegrationTestRunner({
       expect(p.data.providers.map((x: any) => x.id)).toEqual(['manual_test']) // no payment keys in the test env
     })
 
-    it('retention alignment: save-qty-1 drops to 1 pouch/month; cadence floor is 30 days', async () => {
+    it('retention alignment: save-qty-1 drops to 1 pouch/month; cadence floor is 28 days (owner 2026-12-06)', async () => {
       const r = await buy({ purchase: 'subscription' }); const id = r.complete.subscription_id
       const cmd = (body: any, key: string) => api.post(`/store/dr/subscriptions/${id}/commands`, body, bff(r.email, { 'idempotency-key': key }))
       const so = await api.get(`/store/dr/subscriptions/${id}/save-offers?reason=too_much_product`, bff(r.email))
@@ -172,7 +172,8 @@ medusaIntegrationTestRunner({
       await expect(cmd2({ type: 'accept_save_offer', save_offer_id: 'save-swap' }, 's0')).rejects.toMatchObject({ response: { data: { code: 'items_required' } } })
       const sw = await cmd2({ type: 'accept_save_offer', save_offer_id: 'save-swap', items: [{ sku: 'RIT-METAB-POUCH-30', qty: 1 }] }, 's1')
       expect(sw.data.subscription.items).toEqual([{ sku: 'RIT-METAB-POUCH-30', qty: 1 }])
-      for (const days of [7, 29]) await expect(cmd({ type: 'change_cadence', cadence_days: days }, `c${days}`)).rejects.toMatchObject({ response: { data: { code: 'cadence_below_supply' } } })
+      for (const days of [7, 27]) await expect(cmd({ type: 'change_cadence', cadence_days: days }, `c${days}`)).rejects.toMatchObject({ response: { data: { code: 'cadence_below_supply' } } })
+      expect((await cmd({ type: 'change_cadence', cadence_days: 28 }, 'c28')).data.subscription.cadence_days).toBe(28)
       expect((await cmd({ type: 'change_cadence', cadence_days: 30 }, 'c30')).data.subscription.cadence_days).toBe(30)
     })
 

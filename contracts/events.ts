@@ -31,7 +31,11 @@ export interface LifecycleEvent {
   /** Order Placed: Medusa promotion discount on this order and the codes applied (customer code + automatic). */
   discount_minor?: number
   promo_codes?: string[]
-  items?: { sku: string; qty: number; unit_minor: number }[]
+  /** Every line of the order (pack + add-ons + gifts) — Order Placed / Renewal Succeeded / Subscription Started (recurring lines). */
+  items?: { sku: string; qty: number; unit_minor: number; title?: string; kind?: 'pack' | 'addon' | 'gift'; addon_id?: string; recurring?: boolean }[]
+  /** Subscription orders / subscription events: what every renewal charges = sum of all recurring lines + renewal shipping (before promotions). */
+  recurring_total_minor?: number
+  cadence_days?: number
   offer?: { offer_id: string; version: number; tier_id: string; purchase: 'subscription' | 'one_time' }
   renewal_index?: number           // 0 = first order, 1 = first renewal …
   failure?: { code: string; attempt: number; involuntary: true }

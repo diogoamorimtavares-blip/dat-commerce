@@ -26,6 +26,8 @@ export function buildKlaviyoEvent(e: LifecycleEvent) {
           // 'Order Fulfilled': shipping-flow tracking link; 'Checkout Started': the checkout URL (abandonment flow).
           ...(e.tracking?.url ? { tracking_url: e.tracking.url } : {}), ...(e.tracking?.number ? { tracking_number: e.tracking.number } : {}),
           ...(e.tracking?.carrier ? { carrier: e.tracking.carrier } : {}), ...(e.event_source_url ? { checkout_url: e.event_source_url } : {}),
+          // every line (pack + add-ons + gifts) is in `items`; subscriptions also carry what each renewal charges
+          ...(e.recurring_total_minor !== undefined ? { recurring_total: e.recurring_total_minor / 100 } : {}), ...(e.cadence_days ? { cadence_days: e.cadence_days } : {}),
           currency: 'EUR', value: (e.value_minor ?? 0) / 100,
         },
         value: (e.value_minor ?? 0) / 100, value_currency: 'EUR',

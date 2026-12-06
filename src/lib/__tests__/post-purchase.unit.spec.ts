@@ -22,7 +22,7 @@ describe('post-purchase steps', () => {
     }
     // v3: Relax 3 pouches one-time €74.99 (free shipping) — the €49.99 subscription first-order price is never a post-purchase price
     expect(postPurchaseStep(byId('ritora-relax'), 0)).toMatchObject({ tier_id: '2+1', units: 3, total_minor: 7499, compare_at_minor: 11997 })
-    expect(postPurchaseStep(byId('ritora-metabolism'), 1)).toMatchObject({ tier_id: '1x', units: 1, price_minor: 3999, shipping_minor: 390, total_minor: 4389 })
+    expect(postPurchaseStep(byId('ritora-metabolism'), 1)).toMatchObject({ tier_id: '1x', units: 1, price_minor: 3999, shipping_minor: 0, total_minor: 3999 })
     expect(postPurchaseStep(byId('ritora-metabolism'), 1)!.compare_at_minor).toBeUndefined()
   })
   it('an offer with no one-time tier has no step', () => {

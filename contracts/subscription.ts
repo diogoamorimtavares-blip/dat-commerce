@@ -7,6 +7,18 @@
  */
 export type SubscriptionStatus = 'active' | 'paused' | 'past_due' | 'cancelled' | 'expired'
 
+/** One recurring line of a subscription (charged + shipped at every renewal). */
+export interface SubscriptionLine {
+  sku: string
+  qty: number
+  renewal_price_minor: number     // this line's total per renewal (qty included)
+  kind: 'pack' | 'addon'
+  addon_id?: string
+}
+
+/** An add-on the customer can add to an active subscription from the portal (from the next renewal). */
+export interface AvailableAddon { addon_id: string; kind: 'product' | 'protection'; sku: string; qty: number; renewal_price_minor: number }
+
 export interface Subscription {
   id: string
   brand: 'ritora'
@@ -15,14 +27,19 @@ export interface Subscription {
   offer_id: string
   offer_version: number
   tier_id: string
-  items: { sku: string; qty: number }[]
-  renewal_price_minor: number
+  items: { sku: string; qty: number }[]   // the PACK only (unchanged meaning)
+  renewal_price_minor: number              // the PACK renewal price only (unchanged meaning)
+  /** Every recurring line: the pack + recurring add-ons. Records created before 2026-12-06 have no stored lines; the API derives
+   *  a single pack line from items + renewal_price_minor (the record itself is not rewritten). */
+  lines: SubscriptionLine[]
+  /** What the next renewal charges before save-offer / renewal promotions: sum(lines.renewal_price_minor) + shipping_minor. */
+  next_payment_minor: number
   shipping_minor: number
   currency: 'EUR'
-  cadence_days: number
+  cadence_days: number            // snapshotted at creation (28 for new Ritora subscriptions); never rewritten by an offer change
   next_charge_at: string | null   // ISO
   paused_until: string | null
-  payment_provider: 'stripe' | 'paypal' | 'manual_test'
+  payment_provider: 'stripe' | 'paypal' | 'airwallex' | 'manual_test'
   payment_method_ref: string      // provider vault token / pm_… — never a PAN
   shipping_address_id: string
   origin_order_id: string
@@ -48,6 +65,11 @@ export type SubscriptionCommand =
   | { type: 'update_payment_method'; provider_setup_ref: string } // from a provider-hosted SetupIntent / PayPal vault
   | { type: 'cancel'; reason: CancelReason; comment?: string }
   | { type: 'accept_save_offer'; save_offer_id: string; items?: { sku: string; qty: number }[] } // 'save-swap' REQUIRES items (delegates to the swap command); 'save-qty-1' needs none
+  /** Add a recurring add-on (complement / shipping protection) from the NEXT renewal, at its offer renewal price. One per add-on.
+   *  409 addon_already_active; 422 addon_not_available (not an add-on of the subscription's offer, or cannot recur). */
+  | { type: 'add_addon'; addon_id: string }
+  /** Remove a recurring add-on from the next renewal on. The pack line cannot be removed (cancel instead). 404 addon_not_active. */
+  | { type: 'remove_addon'; addon_id: string }
 
 // Auth (pilot): server-to-server from the datsites BFF only. Medusa trusts x-dr-customer-id / x-dr-customer-email
 // ONLY when x-dr-bff-secret matches env DR_BFF_SECRET (constant-time compare); otherwise 401. The BFF authenticates
@@ -56,6 +78,16 @@ export type SubscriptionCommand =
 // POST /store/dr/subscriptions/:id/commands             body: SubscriptionCommand, header Idempotency-Key
 //                                                       → 200 { subscription } | 4xx { code, message }
 // GET  /store/dr/subscriptions/:id/save-offers?reason=  → { save_offers: SaveOffer[] }
+// GET  /store/dr/subscriptions/:id/lines                → SubscriptionLinesResponse
+export interface SubscriptionLinesResponse {
+  subscription_id: string
+  lines: SubscriptionLine[]
+  shipping_minor: number
+  next_payment_minor: number      // sum(lines) + shipping, before save-offer / renewal promotions
+  cadence_days: number
+  next_charge_at: string | null
+  available_addons: AvailableAddon[]   // add-ons of the offer not on the subscription yet (add with the add_addon command)
+}
 // POST /store/dr/subscriptions/:id/payment-method/setup → { provider, client_secret?: string, approval_url?: string }
 export interface SaveOffer {
   save_offer_id: string

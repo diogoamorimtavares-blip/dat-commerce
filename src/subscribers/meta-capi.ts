@@ -33,7 +33,7 @@ export function buildCapiPayload(e: LifecycleEvent, attribution?: any) {
       fbc: t.fbc, fbp: t.fbp, external_id: e.customer.id ? [sha(e.customer.id)] : undefined,
       client_ip_address: attribution?.client_ip_address, client_user_agent: attribution?.client_user_agent, // NOT hashed (Meta requirement)
     },
-    custom_data: { currency: 'EUR', ...(e.name === 'Subscription Started' ? {} : { value: (e.value_minor ?? 0) / 100 }), content_ids: e.items?.map(i => i.sku), num_items: e.items?.reduce((n, i) => n + i.qty, 0), order_id: e.order_id },
+    custom_data: { currency: 'EUR', ...(e.name === 'Subscription Started' ? {} : { value: (e.value_minor ?? 0) / 100 }), content_ids: e.items?.filter(i => i.kind !== 'gift').map(i => i.sku), num_items: e.items?.filter(i => i.kind !== 'gift').reduce((n, i) => n + i.qty, 0), order_id: e.order_id },
   }
 }
 

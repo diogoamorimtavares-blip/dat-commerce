@@ -11,8 +11,8 @@ describe('offers', () => {
   it('every seeded offer validates', () => { for (const o of offers) expect(validateOffer(o)).toEqual([]) })
   it('rejects cadence shorter than supply unless multi_user', () => {
     const bad = structuredClone(offers[0]); const t = bad.tiers.find(x => x.tier_id === '1x')!
-    t.subscription!.renewal.cadence_days = 28
-    expect(validateOffer(bad).join()).toMatch(/renews every 28d/)
+    t.subscription!.renewal.cadence_days = 27 // 28 is valid for 1 pouch (RENEWAL_LEAD_DAYS = 2), 27 is not
+    expect(validateOffer(bad).join()).toMatch(/renews every 27d/)
   })
   it('resolves acquisition vs renewal blocks separately', () => {
     const t = resolveTerms(offers[0], '2+1', 'subscription')

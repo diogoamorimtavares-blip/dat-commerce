@@ -9,6 +9,10 @@ import type { MarketKey, OfferVersion } from './offer'
 import type { AttributionRecord, ExperimentContext } from './attribution'
 
 export type PurchaseType = 'subscription' | 'one_time'
+/** Which surface created the session (2026-12-06 clean checkout URL). Never changes money logic — reporting + restore only. */
+export type CheckoutPresentation = 'clean' | 'express' | 'funnel'
+/** Cart hold: inventory reservation of every line + price lock of the quoted offer version (sliding, released on expiry). */
+export const RESERVATION_MINUTES = 10
 export type PaymentProviderId = 'stripe' | 'paypal' | 'airwallex' | 'manual_test'
 
 // GET /store/dr/offers/:offer_id?market=es  → resolved current version
@@ -32,7 +36,12 @@ export interface CreateSessionRequest {
   purchase: PurchaseType
   market: MarketKey
   locale: 'es-ES' | 'fr-FR' | 'en'
+  /** Opt-in add-ons of the offer (OfferVersion.addons). Never pre-selected by the storefront. Unknown id → 422 addon_not_allowed. */
+  addon_ids?: string[]
+  /** Legacy, old clients only. A bump and an add-on for the same SKU in one session → 422 bump_addon_conflict. */
   order_bump_offer_ids?: string[]
+  /** Surface that created the session; stored and returned by GET /store/dr/checkout/session/:id. Default 'clean'. */
+  presentation?: CheckoutPresentation
   attribution: AttributionRecord
   experiment: ExperimentContext
   /** Discount code (Medusa admin → Promotions). Applied with Medusa's promotion workflow; an unusable code does NOT fail
@@ -44,6 +53,9 @@ export interface CreateSessionRequest {
 }
 export interface CreateSessionResponse {
   session_id: string /* = Medusa cart id */
+  /** Bearer secret for GET /store/dr/checkout/session/:id (clean-URL restore). Returned ONCE, at create; only its hash is stored.
+   *  The storefront keeps {session_id, token} in sessionStorage + a first-party cookie. */
+  token: string
   quote: Quote
   /** Id of the checkout-started event (InitiateCheckout). The Purchase / Subscribe ids are derived from the ORDER id and returned by Complete. */
   purchase_event_id: string
@@ -69,6 +81,8 @@ export interface PromotionError { code: PromoErrorCode; promo_code: string }
 export interface UpdateSessionRequest {
   tier_id?: string
   purchase?: PurchaseType
+  /** Replaces the session's add-on selection ([] = none). Omit to keep it. */
+  addon_ids?: string[]
   order_bump_offer_ids?: string[]
   email?: string
   marketing_consent?: boolean     // separate from order communications
@@ -79,8 +93,35 @@ export interface UpdateSessionRequest {
    *  the rest of the PATCH is already saved. Omit to leave the code unchanged. Re-validated on every reprice. */
   promo_code?: string | null
 }
-/** PATCH response — same shape as create (`purchase_event_id` omitted). */
-export type UpdateSessionResponse = Omit<CreateSessionResponse, 'purchase_event_id'> & { purchase_event_id?: string }
+/** PATCH response — same shape as create (`purchase_event_id` and `token` omitted). */
+export type UpdateSessionResponse = Omit<CreateSessionResponse, 'purchase_event_id' | 'token'> & { purchase_event_id?: string }
+
+// GET /store/dr/checkout/session/:id   (singular `session`) — restore a session for the clean /es/checkout/ URL.
+// Auth: header `x-dr-session-token: <token from create>` (or `?token=`). Wrong / missing token → 401 `session_token_invalid`;
+// unknown id → 404. Slides the reservation like a PATCH (the buyer is on the page).
+export interface CheckoutSessionState {
+  session_id: string
+  offer_id: string
+  offer_version: number           // the locked version (re-priced to the current one when the reservation lapsed)
+  tier_id: string
+  purchase: PurchaseType
+  addon_ids: string[]
+  order_bump_offer_ids: string[]
+  presentation: CheckoutPresentation
+  funnel_id: string | null
+  market: MarketKey
+  locale: string
+  attribution: AttributionRecord | null
+  experiment: ExperimentContext | null
+  email: string | null
+  shipping_address: Address | null
+  marketing_consent: boolean
+  promo_code: string | null
+  payment_provider: PaymentProviderId | null
+  status: 'open' | 'completed'
+  order_id: string | null
+}
+export interface GetSessionResponse { session: CheckoutSessionState; quote: Quote }
 /** Stripe publishable key is NOT in the Quote: the storefront reads PUBLIC_STRIPE_PUBLISHABLE_KEY; InitPaymentResponse.publishable_key may override per brand/merchant account. */
 
 export interface Address {
@@ -88,7 +129,20 @@ export interface Address {
   city: string; postal_code: string; province?: string; country_code: 'es' | 'fr'; phone?: string
 }
 
-export interface QuoteLine { sku: string; title: string; qty: number; unit_minor: number; total_minor: number; is_gift: boolean }
+export type QuoteLineKind = 'pack' | 'addon' | 'gift'
+export interface QuoteLine {
+  sku: string                     // gift without a SKU (digital guide): `bonus:<bonus_id>`
+  title: string
+  qty: number; unit_minor: number; total_minor: number
+  is_gift: boolean                // = kind === 'gift' (kept for old clients)
+  kind: QuoteLineKind             // legacy bump lines are kind 'addon' with addon_id `bump:<offer_id>`
+  addon_id?: string
+  bonus_id?: string               // kind 'gift'
+  compare_at_minor?: number       // add-on reference price (only when the offer states one)
+  recurring: boolean              // true ⇒ this line is charged + shipped again at every renewal
+}
+/** One line of the first renewal (pack + every recurring add-on). */
+export interface NextPaymentItem { sku: string; qty: number; title: string; unit_minor: number; total_minor: number; kind: 'pack' | 'addon'; addon_id?: string }
 
 /** One promotion Medusa applied to the session (the customer's code, or an automatic promotion). */
 export interface QuotePromotion {
@@ -115,13 +169,20 @@ export interface Quote {
   promotions: QuotePromotion[]
   offer: { offer_id: string; version: number; tier_id: string; purchase: PurchaseType }
   next_payment: null | {          // null for one-time
-    amount_minor: number          // the first renewal charge, AFTER any renewal-flagged promotion (default: full renewal price)
+    /** The first renewal charge = pack renewal + every recurring add-on renewal + renewal shipping, AFTER any
+     *  renewal-flagged promotion (default: full renewal prices). */
+    amount_minor: number
     discount_minor?: number       // renewal-flagged promotion discount included in amount_minor (0 / absent = none)
-    date: string                  // ISO date of first renewal
-    cadence_days: number
-    units: number
-    items: { sku: string; qty: number }[]
+    shipping_minor: number        // renewal shipping included in amount_minor
+    date: string                  // ISO date of first renewal = today + cadence_days
+    cadence_days: number          // 28 for every new Ritora subscription
+    units: number                 // pouches per renewal (pack + product add-ons; protection is not a unit)
+    items: NextPaymentItem[]      // ALL recurring lines
   }
+  /** Cart hold (inventory reservation + price lock). null ⇒ no hold ⇒ the storefront shows NO countdown. */
+  reservation: { expires_at: string } | null
+  /** true when the previous hold lapsed: holds were released and this quote re-priced from the CURRENT offer version. */
+  reservation_expired?: boolean
   consent_text_key: string        // i18n key of the affirmative subscription consent shown at the button
   shipping_options: { id: string; label: string; amount_minor: number }[]
 }
@@ -199,7 +260,7 @@ export type PostPurchaseOffersResponse = { order_id: string; steps: PostPurchase
 // GET /store/dr/orders/:ref/summary  (ref = order_… or the checkout session token cart_…) → { summary: OrderSummary }
 // For the confirmation page only: refused (410) once the order is older than DR_ORDER_SUMMARY_MAX_AGE_HOURS (72); when DR_BFF_SECRET is
 // set, x-dr-bff-secret is required. 404 code 'order_pending' = the session exists but its order is not completed yet.
-export interface OrderSummaryLine { sku: string; title: string; qty: number; unit_minor: number; total_minor: number }
+export interface OrderSummaryLine { sku: string; title: string; qty: number; unit_minor: number; total_minor: number; kind?: QuoteLineKind; addon_id?: string; recurring?: boolean }
 export interface OrderSummary {
   order_id: string; order_display_id: string; created_at: string; currency: 'EUR'; market: MarketKey
   email_masked: string
@@ -208,7 +269,11 @@ export interface OrderSummary {
   offer: { offer_id: string; version: number; tier_id: string; purchase: PurchaseType }
   funnel_id?: string
   shipping_address: Omit<Address, 'phone' | 'country_code'> & { country_code: string }
-  subscription: null | { id: string; status: string; next_charge_at: string | null; amount_minor: number; cadence_days: number; items: { sku: string; qty: number }[]; units: number }
+  subscription: null | { id: string; status: string; next_charge_at: string | null; amount_minor: number; cadence_days: number; items: { sku: string; qty: number }[]; units: number
+    /** Every recurring line (pack + add-ons); amount_minor = their sum + renewal shipping. */
+    lines: import('./subscription').SubscriptionLine[] }
+  /** Bonuses granted with this order (e.g. the 3+2 digital guide). */
+  bonuses?: { bonus_id: string; kind: 'digital_guide' | 'gift_item' }[]
   post_purchase_orders: { order_id: string; order_display_id?: string; total_minor: number; lines: OrderSummaryLine[] }[]
   purchase_event_id: string; subscribe_event_id?: string
   post_purchase: PostPurchaseStep[]

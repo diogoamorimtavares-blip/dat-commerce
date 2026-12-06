@@ -90,3 +90,19 @@ and ledger row (`seller_entity`) for reconciliation; any other value is ignored 
 2. `GET /admin/dr/orders/<id>/payments` shows the charge with `fee_minor` and `net_minor` (within a minute).
 3. Refund 1 € partially, then the rest; each shows once as 'Refund Issued' and in the reconciliation report.
 4. PayPal and Airwallex: same, if enabled.
+
+## 6. Provider parity for add-ons and renewals (Ritora sprint 2026-12-06)
+
+Order lines come from the Medusa cart, never from the provider: Stripe, PayPal and Airwallex orders carry the SAME lines
+(pack + opt-in add-ons; the digital guide is recorded on the order snapshot as a bonus), create the SAME subscription record
+(`dr_subscription.lines` = pack + recurring add-ons, `cadence_days` 28) and renew through the SAME path
+(`runRenewals` → `chargeOffSession` for `sum(lines) + shipping`, then one renewal order with every line). Pinned by
+`integration-tests/http/sprint.spec.ts` ("payment parity") with mocked provider transports.
+
+| Provider | Renewal charge | Customer authentication (SCA) on a renewal |
+|---|---|---|
+| Stripe | off-session PaymentIntent on the saved `cus|pm` | supported: `Payment Action Required` + portal confirm (`payment-action`) |
+| PayPal | vaulted `payment_source.paypal.vault_id`, `SUBSCRIPTION_POSTPAID` | **gap**: `PAYER_ACTION_REQUIRED` has no recoverable intent here → normal dunning (retries, then the customer updates the method). Needs PayPal "reference transactions / vault" approval on the live app |
+| Airwallex | merchant-initiated PaymentConsent (`awx:<customer>|<consent>`) | **gap**: `REQUIRES_CUSTOMER_ACTION` is stored as a payment action, but there is no Airwallex `retrieveIntent` in `lib/payments/gateway.ts`, so the portal cannot complete it (dunning continues). Needs card-on-file (merchant-initiated, scheduled) enabled on the account |
+
+No live provider sandbox was exercised for this release (keys are blanked in the test env).
