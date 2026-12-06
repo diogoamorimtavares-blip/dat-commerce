@@ -6,7 +6,10 @@ import { mergeLines, normalizeLineInputs, orderShipping, planMixedCart, type Ses
 import { allocateLines, DrError, resolveTerms } from '../offers'
 import { renewalCharge } from '../promotions'
 
-const offers: OfferVersion[] = JSON.parse(readFileSync('contracts/provisional-offers.json', 'utf8')).offers
+// pinned to the single-product packs (relax / metabolism v6, superseded by the v7 complementary packs but still resolvable);
+// a mixed cart holding a v7 complementary pack is covered in complementary-packs.unit.spec.ts
+const file = JSON.parse(readFileSync('contracts/provisional-offers.json', 'utf8'))
+const offers: OfferVersion[] = [...file.superseded_offers, ...file.offers.filter((o: OfferVersion) => o.version !== 7)]
 const byId = (id: string) => offers.find(o => o.offer_id === id)!
 const VESPER = 'RIT-RELAX-POUCH-30-F2', BASELINE = 'RIT-METAB-POUCH-30-F2'
 

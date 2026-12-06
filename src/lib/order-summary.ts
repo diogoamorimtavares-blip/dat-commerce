@@ -86,7 +86,7 @@ export async function orderSummary(container: any, ref: string, now = new Date()
     shipping_address: { first_name: a.first_name ?? '', last_name: a.last_name ?? '', address_1: a.address_1 ?? '', ...(a.address_2 ? { address_2: a.address_2 } : {}), postal_code: a.postal_code ?? '', city: a.city ?? '', ...(a.province ? { province: a.province } : {}), country_code: String(a.country_code ?? '').toLowerCase() },
     subscription, post_purchase_orders: children, ...(dr.bonuses?.length ? { bonuses: dr.bonuses } : {}),
     purchase_event_id: dr.purchase_event_id ?? `purchase:${o.id}`, ...(dr.subscription_id ? { subscribe_event_id: `subscribe:${o.id}` } : {}),
-    post_purchase: await stepsForOrderMeta(container, dr).catch(() => []),
+    post_purchase: await stepsForOrderMeta(container, dr, o.items ?? []).catch(() => []),
     ...(dr.test ? { test: true } : {}), ...(dr.controlled_test ? { controlled_test: true } : {}),
   }
 }

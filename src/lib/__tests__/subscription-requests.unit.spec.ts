@@ -23,9 +23,9 @@ describe('subscription requests — pure rules', () => {
   })
 
   it('renewal prices come from the published offers', () => {
-    expect(renewalPriceFor(offers, 'RIT-RELAX-POUCH-30', 1)).toBe(3799)
-    expect(renewalPriceFor(offers, 'RIT-METAB-POUCH-30', 5)).toBe(9999)
-    expect(renewalPriceFor(offers, 'RIT-METAB-POUCH-30', 7)).toBeUndefined()
+    expect(renewalPriceFor(offers, [{ sku: 'RIT-RELAX-POUCH-30', qty: 1 }])).toBe(3799)
+    expect(renewalPriceFor(offers, [{ sku: 'RIT-METAB-POUCH-30', qty: 5 }])).toBe(9999)
+    expect(renewalPriceFor(offers, [{ sku: 'RIT-METAB-POUCH-30', qty: 7 }])).toBeUndefined()
   })
 
   it('spec §12 cancel flow defaults: one fix per reason, in the spec order', () => {

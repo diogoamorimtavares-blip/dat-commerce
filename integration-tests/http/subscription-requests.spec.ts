@@ -125,7 +125,9 @@ medusaIntegrationTestRunner({
       expect(+new Date(skip.subscription.next_charge_at)).toBeGreaterThan(+new Date(before.next_charge_at))
       expect((await applyRequest(c, ids.change_frequency, {})).subscription.cadence_days).toBe(42)
       const sw = await applyRequest(c, ids.swap_product, {})
-      expect(sw.subscription.items).toEqual([{ sku: 'RIT-METAB-POUCH-30-F2', qty: 3 }]); expect(sw.subscription.renewal_price_minor).toBe(6999)
+      // v7 complementary pack: swapping 2 Vesper + 1 Baseline keeps the composition → 2 Baseline + 1 Vesper, same price
+      expect(sw.subscription.items).toEqual([{ sku: 'RIT-METAB-POUCH-30-F2', qty: 2 }, { sku: 'RIT-RELAX-POUCH-30-F2', qty: 1 }]); expect(sw.subscription.renewal_price_minor).toBe(6999)
+      expect(sw.subscription).toMatchObject({ offer_id: 'ritora-metabolism', offer_version: 7, tier_id: '2+1' })
       await expect(applyRequest(c, ids.add_shipping_protection, {})).rejects.toMatchObject({ code: 'manual_change_required' })
       expect((await applyRequest(c, ids.add_shipping_protection, { confirm_manual: true, notes: 'added in ops' })).request.result).toEqual({ applied: 'manual' })
       const pending = await submit(a.email, { subscription_id: a.subId, type: 'pause', payload: { days: 30 } })

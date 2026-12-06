@@ -1,5 +1,5 @@
 import { ContainerRegistrationKeys } from '@medusajs/framework/utils'
-import type { OfferTier, OfferVersion } from '../../contracts/offer'
+import { formulaOfSku, packUnitsByProduct, type FormulaProduct, type OfferTier, type OfferVersion } from '../../contracts/offer'
 import type { PostPurchaseAcceptRequest, PostPurchaseAcceptResponse, PostPurchaseStep } from '../../contracts/store-api'
 import { chargeOffSession } from './charger'
 import { emitLifecycle } from './events'
@@ -50,21 +50,51 @@ async function allowedIds(container: any, dr: any): Promise<string[]> {
   return (await getOffer(container, dr.offer.offer_id, dr.offer.version)).post_purchase_offer_ids ?? []
 }
 
-/** Steps for an order, in funnel order (index = position in the list, so the storefront's `i` maps 1:1). Unknown/unsellable ids are skipped. */
-export async function stepsForOrderMeta(container: any, dr: any): Promise<PostPurchaseStep[]> {
+/** An order line as the post-purchase rules read it (Medusa order item: variant_sku + our line metadata). */
+export interface PostPurchaseOrderItem { variant_sku?: string | null; metadata?: { sku?: string; kind?: string; addon_id?: string } | null }
+
+/**
+ * Products the order ALREADY carries as a complement (owner 2026-12-06), so no post-purchase step may sell them again:
+ *   - a checkout add-on line of a product (the complement add-on, or a legacy order bump) — the buyer said yes at checkout;
+ *   - a post-purchase step accepted on this order (`dr.post_purchase_products`) — no downsell of the same product after an
+ *     accepted upsell.
+ * Pack lines never count: a v7 pack that already holds a complement pouch keeps its post-purchase list (owner rule names the
+ * add-on only). Shipping protection and other service lines never count.
+ */
+export function complementProductsInOrder(dr: any, items: PostPurchaseOrderItem[] = []): Set<FormulaProduct> {
+  const out = new Set<FormulaProduct>()
+  for (const i of items) {
+    if (i.metadata?.kind !== 'addon') continue
+    const f = formulaOfSku(i.variant_sku ?? i.metadata?.sku ?? '')
+    if (f) out.add(f.product)
+  }
+  for (const p of dr?.post_purchase_products ?? []) if (p === 'relax' || p === 'metabolism') out.add(p)
+  return out
+}
+
+/** A step is suppressed when every pouch product it sells is already in the order as a complement. */
+export function isSuppressedStep(step: Pick<PostPurchaseStep, 'items'>, inOrder: Set<FormulaProduct>): boolean {
+  const products = [...packUnitsByProduct(step.items).keys()]
+  return products.length > 0 && products.every(p => inOrder.has(p))
+}
+
+/** Steps for an order, in funnel order (index = position in the list, so the storefront's `i` maps 1:1). Unknown/unsellable ids
+ *  are skipped, and so are steps selling a product the order already carries as a complement (complementProductsInOrder). */
+export async function stepsForOrderMeta(container: any, dr: any, items: PostPurchaseOrderItem[] = []): Promise<PostPurchaseStep[]> {
   const ids = await allowedIds(container, dr)
+  const inOrder = complementProductsInOrder(dr, items)
   const out: PostPurchaseStep[] = []
   for (const [i, id] of ids.entries()) {
     const offer = await getOffer(container, id).catch(() => null)
     const s = offer && postPurchaseStep(offer, i, nameLocale(dr.locale, dr.market))
-    if (s) out.push(s)
+    if (s && !isSuppressedStep(s, inOrder)) out.push(s)
   }
   return out
 }
 
 async function loadParent(container: any, orderId: string) {
   const q = container.resolve(ContainerRegistrationKeys.QUERY)
-  const { data } = await q.graph({ entity: 'order', fields: ['id', 'email', 'customer_id', 'created_at', 'metadata', 'shipping_address.*'], filters: { id: orderId } })
+  const { data } = await q.graph({ entity: 'order', fields: ['id', 'email', 'customer_id', 'created_at', 'metadata', 'shipping_address.*', 'items.variant_sku', 'items.metadata'], filters: { id: orderId } })
   const parent = data[0]
   if (!parent?.metadata?.dr) throw new DrError('order_not_found', 'order not found', 404)
   return parent
@@ -73,7 +103,7 @@ async function loadParent(container: any, orderId: string) {
 /** GET /store/dr/post-purchase/:order_id/offers — what the one-click page shows, priced exactly as accept charges. */
 export async function postPurchaseOffers(container: any, orderId: string): Promise<{ order_id: string; steps: PostPurchaseStep[] }> {
   const parent = await loadParent(container, orderId)
-  return { order_id: orderId, steps: await stepsForOrderMeta(container, parent.metadata.dr) }
+  return { order_id: orderId, steps: await stepsForOrderMeta(container, parent.metadata.dr, parent.items ?? []) }
 }
 
 /** How long after the order the checkout session token may authorise a one-click charge. */
@@ -126,8 +156,13 @@ export async function acceptPostPurchase(container: any, orderId: string, req: P
   let charge: { items: { sku: string; qty: number }[]; price_minor: number; shipping_minor: number }
   if (allowed.length) {
     // The order's list decides offer AND tier: only a step the storefront could have shown (priced by the same function) is chargeable.
-    const step = (await stepsForOrderMeta(container, dr)).find(s => s.offer_id === req.offer_id && s.tier_id === req.tier_id)
-    if (!step) throw new DrError('offer_not_allowed', 'offer is not a post-purchase offer for this order')
+    const step = (await stepsForOrderMeta(container, dr, parent.items ?? [])).find(s => s.offer_id === req.offer_id && s.tier_id === req.tier_id)
+    if (!step) {
+      // a step of the list that is suppressed because the order already carries that product as a complement
+      const listed = (await stepsForOrderMeta(container, { ...dr, post_purchase_products: [] }, [])).some(s => s.offer_id === req.offer_id && s.tier_id === req.tier_id)
+      if (listed) throw new DrError('complement_already_in_order', 'the order already includes this product as a complement', 409)
+      throw new DrError('offer_not_allowed', 'offer is not a post-purchase offer for this order')
+    }
     offer = await getOffer(container, req.offer_id, step.offer_version)
     charge = step
   } else {
@@ -148,7 +183,9 @@ export async function acceptPostPurchase(container: any, orderId: string, req: P
   const mod = container.resolve('order')
   await mod.updateOrders(orderId, { metadata: { ...parent.metadata, dr: { ...dr,
     post_purchase: { ...(dr.post_purchase ?? {}), [req.idempotency_key]: order.id },
-    post_purchase_charged: { ...(dr.post_purchase_charged ?? {}), [req.idempotency_key]: total } } } })
+    post_purchase_charged: { ...(dr.post_purchase_charged ?? {}), [req.idempotency_key]: total },
+    // the products this step sold: never offered again on this order (no downsell of an accepted complement)
+    post_purchase_products: [...new Set([...(dr.post_purchase_products ?? []), ...packUnitsByProduct(charge.items).keys()])] } } })
   await emitLifecycle(container, { name: 'Post Purchase Accepted', market: dr.market, locale: dr.locale, customer: { id: parent.customer_id ?? '', email: parent.email, marketing_consent: !!dr.marketing_consent }, order_id: order.id, ...(dr.test ? { test: true } : {}), ...(dr.controlled_test ? { controlled_test: true } : {}), value_minor: total, currency: 'EUR', attribution_id: dr.attribution_id, event_id: `pp:${orderId}:${req.idempotency_key}`,
     offer: { offer_id: offer.offer_id, version: offer.version, tier_id: req.tier_id, purchase: 'one_time', ...(offerTitle(offer.offer_id, nameLocale(dr.locale, dr.market)) ? { title: offerTitle(offer.offer_id, nameLocale(dr.locale, dr.market))! } : {}) },
     ...((order as any).event_items ? { items: (order as any).event_items } : {}) })

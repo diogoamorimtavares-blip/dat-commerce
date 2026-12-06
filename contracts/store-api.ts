@@ -330,6 +330,9 @@ export interface PostPurchaseStep {
   title?: string
 }
 // GET /store/dr/post-purchase/:order_id/offers → { order_id, steps: PostPurchaseStep[] }
+// Owner 2026-12-06: a step is LEFT OUT when the order already carries its product as a complement — the checkout complement add-on
+// (or a legacy bump) of that product, or a post-purchase step of that product already accepted on this order (no downsell of the
+// same pouch after an accept). Steps keep their list `index`. Accepting a left-out step → 409 'complement_already_in_order'.
 export type PostPurchaseOffersResponse = { order_id: string; steps: PostPurchaseStep[] }
 
 // GET /store/dr/orders/:ref/summary  (ref = order_… or the checkout session token cart_…) → { summary: OrderSummary }

@@ -60,13 +60,16 @@ medusaIntegrationTestRunner({
     beforeAll(async () => { pk = (await seedRitora(C())).publishable_key })
 
     it('new subscriptions: 28-day cadence, renewal = pack quantity, guide on 2+1 + 3+2 only, free shipping, no add-on unless chosen', async () => {
-      for (const [tier, units, now, renew] of [['1x', 1, 3299, 3799], ['2+1', 3, 4999, 6999], ['3+2', 5, 6799, 9999]] as const) {
+      // v7 = v6 terms (Formula 2 SKUs, post-purchase list, complement refill 24.99, pack prices as v4) with complementary packs
+      for (const [tier, units, now, renew, own, other] of [['1x', 1, 3299, 3799, 1, 0], ['2+1', 3, 4999, 6999, 2, 1], ['3+2', 5, 6799, 9999, 3, 2]] as const) {
         const s = await session({ tier_id: tier })
         const q = s.quote
-        expect(q.offer.version).toBe(6) // v6 = Formula 2 SKUs; terms as v5 (post-purchase list + complement refill 24.99; pack terms as v4)
+        expect(q.offer.version).toBe(7)
         expect(q.lines.filter((l: any) => l.kind === 'addon')).toEqual([]) // never pre-selected
         expect(q.total_now_minor).toBe(now)
-        expect(q.next_payment).toMatchObject({ amount_minor: renew, cadence_days: 28, units, items: [{ sku: RELAX, qty: units, total_minor: renew, kind: 'pack' }] })
+        expect(q.next_payment).toMatchObject({ amount_minor: renew, cadence_days: 28, units })
+        expect(q.next_payment.items.map((i: any) => [i.sku, i.qty, i.kind])).toEqual([[RELAX, own, 'pack'], ...(other ? [[METAB, other, 'pack']] : [])])
+        expect(q.next_payment.items.reduce((n: number, i: any) => n + i.total_minor, 0)).toBe(renew)
         expect(q.next_payment.date).toBe(addDays(new Date(), 28).toISOString().slice(0, 10))
         const gifts = q.lines.filter((l: any) => l.kind === 'gift')
         expect(q.shipping_minor).toBe(0)
@@ -83,12 +86,12 @@ medusaIntegrationTestRunner({
       const q = s.quote
       // (the pack's 49.99 is spread cent-exact over its 3 pouches, so it can be 2 pack lines with the same SKU)
       expect([...new Set(q.lines.map((l: any) => JSON.stringify([l.sku, l.kind, l.addon_id ?? null, l.recurring])))].map((x: any) => JSON.parse(x))).toEqual([
-        [RELAX, 'pack', null, true], [METAB, 'addon', 'complement-metabolism', true], [PROTECT, 'addon', 'shipping-protection', true], ['bonus:guide-routine', 'gift', null, false]])
-      expect(q.lines.find((l: any) => l.sku === METAB)).toMatchObject({ unit_minor: 1360, compare_at_minor: 3999 })
+        [RELAX, 'pack', null, true], [METAB, 'pack', null, true], [METAB, 'addon', 'complement-metabolism', true], [PROTECT, 'addon', 'shipping-protection', true], ['bonus:guide-routine', 'gift', null, false]]) // v7 2+1 = 2 Vesper + 1 Baseline
+      expect(q.lines.find((l: any) => l.sku === METAB && l.kind === 'addon')).toMatchObject({ unit_minor: 1360, compare_at_minor: 3999 })
       expect(q.total_now_minor).toBe(4999 + 1360 + 495)
       // complement: 13.60 on the first order, 24.99 per refill (owner 2026-12-06, offer v5)
       expect(q.next_payment).toMatchObject({ amount_minor: 6999 + 2499 + 495, units: 4, cadence_days: 28 })
-      expect(q.next_payment.items.map((i: any) => [i.sku, i.kind, i.total_minor, i.title])).toEqual([[RELAX, 'pack', 6999, 'Ritora [01] Vesper'], [METAB, 'addon', 2499, '[02] Baseline — 1 bolsa'], [PROTECT, 'addon', 495, 'Protección del envío']])
+      expect(q.next_payment.items.map((i: any) => [i.sku, i.kind, i.total_minor, i.title])).toEqual([[RELAX, 'pack', 4666, 'Ritora [01] Vesper'], [METAB, 'pack', 2333, 'Ritora [02] Baseline'], [METAB, 'addon', 2499, '[02] Baseline — 1 bolsa'], [PROTECT, 'addon', 495, 'Protección del envío']])
       const u = await api.patch(`/store/dr/checkout/sessions/${s.session_id}`, { addon_ids: ['shipping-protection'] }, hdr())
       expect(u.data.quote.total_now_minor).toBe(4999 + 495); expect(u.data.quote.next_payment.amount_minor).toBe(6999 + 495)
       const none = await api.patch(`/store/dr/checkout/sessions/${s.session_id}`, { addon_ids: [] }, hdr())
@@ -107,8 +110,8 @@ medusaIntegrationTestRunner({
       expect(exp1 - Date.now()).toBeGreaterThan(9 * 60_000); expect(exp1 - Date.now()).toBeLessThanOrEqual(10 * 60_000 + 5_000)
       let dr = await cartMeta(s.session_id)
       const rows = await holds(dr.hold.ids)
-      expect(rows.map((r: any) => Number(r.quantity)).sort()).toEqual([1, 3]) // 3 relax + 1 metabolism; protection is not stock
-      expect(await reservedFor(RELAX)).toBe(before + 3)
+      expect(rows.map((r: any) => Number(r.quantity)).sort()).toEqual([2, 2]) // v7 2+1: 2 relax; 1 metabolism in the pack + 1 complement; protection is not stock
+      expect(await reservedFor(RELAX)).toBe(before + 2)
       await wait(1100)
       const u = await api.patch(`/store/dr/checkout/sessions/${s.session_id}`, { email: 'hold@example.com' }, hdr())
       expect(Date.parse(u.data.quote.reservation.expires_at)).toBeGreaterThan(exp1) // sliding
@@ -116,7 +119,7 @@ medusaIntegrationTestRunner({
       // completion: the hold is handed over to Medusa's order reservation (never both)
       const done = await finish(s.session_id)
       expect(await holds(dr.hold.ids)).toHaveLength(0)
-      expect(await reservedFor(RELAX)).toBe(before + 3) // now the ORDER's reservation
+      expect(await reservedFor(RELAX)).toBe(before + 2) // now the ORDER's reservation
       const summary = await api.get(`/store/dr/orders/${done.order_id}/summary`, hdr({ 'x-dr-bff-secret': 'test-bff' }))
       expect([...new Set(summary.data.summary.lines.map((l: any) => l.sku))].sort()).toEqual([METAB, RELAX, PROTECT].sort())
       expect(summary.data.summary.lines.find((l: any) => l.sku === PROTECT)).toMatchObject({ kind: 'addon', addon_id: 'shipping-protection', recurring: true })
@@ -165,9 +168,10 @@ medusaIntegrationTestRunner({
       const s = await session({ addon_ids: ['complement-metabolism', 'shipping-protection'], tier_id: '3+2' })
       const done = await finish(s.session_id)
       const sb = await sub(done.subscription_id)
-      expect(sb).toMatchObject({ cadence_days: 28, items: [{ sku: RELAX, qty: 5 }], renewal_price_minor: 9999 })
+      expect(sb).toMatchObject({ cadence_days: 28, items: [{ sku: RELAX, qty: 3 }, { sku: METAB, qty: 2 }], renewal_price_minor: 9999 }) // v7 3+2 = 3 Vesper + 2 Baseline
       expect(sb.lines).toEqual([
-        { sku: RELAX, qty: 5, renewal_price_minor: 9999, kind: 'pack' },
+        { sku: RELAX, qty: 3, renewal_price_minor: 6000, kind: 'pack' },
+        { sku: METAB, qty: 2, renewal_price_minor: 3999, kind: 'pack' },
         { sku: METAB, qty: 1, renewal_price_minor: 2499, kind: 'addon', addon_id: 'complement-metabolism' },
         { sku: PROTECT, qty: 1, renewal_price_minor: 495, kind: 'addon', addon_id: 'shipping-protection' }])
       expect(Math.round((+new Date(sb.next_charge_at) - Date.now()) / 86_400_000)).toBe(28)
@@ -179,13 +183,13 @@ medusaIntegrationTestRunner({
       expect([...new Set(placed.items.map((i: any) => i.kind))].sort()).toEqual(['addon', 'gift', 'pack'])
       expect(placed.items.reduce((n: number, i: any) => n + i.qty * i.unit_minor, 0)).toBe(6799 + 1360 + 495)
       const started = log.find((e: any) => e.name === 'Subscription Started').payload
-      expect(started.value_minor).toBe(12993); expect(started.items).toHaveLength(3)
+      expect(started.value_minor).toBe(12993); expect(started.items).toHaveLength(4)
       // renewal: one order with every recurring line at its renewal price
       const rep = await runRenewals(C(), addDays(new Date(), 29))
       const ro = (await C().resolve('query').graph({ entity: 'order', fields: ['id', 'metadata', 'items.*'], filters: { id: rep.orders[rep.charged.indexOf(done.subscription_id)] } })).data[0]
       expect(ro.metadata.dr.total_minor).toBe(12993)
       const bySku = (sku: string) => ro.items.filter((i: any) => i.variant_sku === sku).reduce((n: number, i: any) => n + Number(i.quantity), 0)
-      expect([bySku(RELAX), bySku(METAB), bySku(PROTECT)]).toEqual([5, 1, 1])
+      expect([bySku(RELAX), bySku(METAB), bySku(PROTECT)]).toEqual([3, 2 + 1, 1])
       const rl = await until(() => (C().resolve('dr_event') as any).listDrEventLogs({ subscription_id: done.subscription_id, name: 'Renewal Succeeded' }), l => l.length >= 1)
       expect(rl[0].payload).toMatchObject({ value_minor: 12993, recurring_total_minor: 12993, cadence_days: 28 })
       expect(rl[0].payload.items.reduce((n: number, i: any) => n + i.qty * i.unit_minor, 0)).toBe(12993)
@@ -286,7 +290,7 @@ medusaIntegrationTestRunner({
           expect([provider, charged[provider]]).toEqual([provider, want])
           const ro = (await C().resolve('query').graph({ entity: 'order', fields: ['id', 'metadata', 'items.*'], filters: { id: rep.orders[rep.charged.indexOf(id)] } })).data[0]
           expect([provider, ro.metadata.dr.payment_provider, ro.metadata.dr.total_minor]).toEqual([provider, provider, want])
-          expect(ro.items.map((i: any) => i.variant_sku).sort()).toEqual([METAB, PROTECT, RELAX].sort())
+          expect([...new Set(ro.items.map((i: any) => i.variant_sku))].sort()).toEqual([METAB, PROTECT, RELAX].sort())
         }
       } finally {
         setStripeClient(null); setAirwallexHttp(null); globalThis.fetch = realFetch

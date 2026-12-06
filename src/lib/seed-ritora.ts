@@ -23,9 +23,11 @@ export function loadFunnels(): FunnelVersion[] {
 
 export function loadOffers(): OfferVersion[] {
   const file = path.join(process.cwd(), 'contracts', 'provisional-offers.json')
-  // `offers` = the served (Formula 2) versions; `formula1_offers` = the Formula 1 versions (served when F2 is switched off)
-  const { offers, formula1_offers } = JSON.parse(readFileSync(file, 'utf8')) as { offers: OfferVersion[]; formula1_offers?: OfferVersion[] }
-  return [...offers, ...(formula1_offers ?? [])]
+  // `offers` = the served versions (relax / metabolism v7 complementary packs, routine v6, pp v2); `superseded_offers` = the
+  // previous served versions (relax / metabolism v6, single-product packs) kept so their orders / subscriptions resolve their
+  // exact version; `formula1_offers` = the Formula 1 versions (served when F2 is switched off). All are upserted (idempotent).
+  const { offers, superseded_offers, formula1_offers } = JSON.parse(readFileSync(file, 'utf8')) as { offers: OfferVersion[]; superseded_offers?: OfferVersion[]; formula1_offers?: OfferVersion[] }
+  return [...offers, ...(superseded_offers ?? []), ...(formula1_offers ?? [])]
 }
 
 /** Pack shots (pack-hero = 1 pouch, multipack = 5 pouches), brand-hosted — never a Shopify CDN (src/lib/product-images.ts). */

@@ -6,15 +6,18 @@ import { buildFulfilmentOrder } from '../fulfilment/order'
 import { buildKlaviyoEvent } from '../../subscribers/klaviyo'
 import { DrError } from '../offers'
 
-const offers: OfferVersion[] = JSON.parse(readFileSync('contracts/provisional-offers.json', 'utf8')).offers
+const file = JSON.parse(readFileSync('contracts/provisional-offers.json', 'utf8'))
+const offers: OfferVersion[] = file.offers
 const byId = (id: string) => offers.find(o => o.offer_id === id)!
+/** relax / metabolism v6 (single-product packs), superseded by v7 but kept for their orders / subscriptions. */
+const v6 = (id: string): OfferVersion => file.superseded_offers.find((o: OfferVersion) => o.offer_id === id)
 
 // post-purchase-only offers (presentation 'post_purchase') are one-time steps, covered in post-purchase.unit.spec.ts
 const sellable = offers.filter(o => o.presentation !== 'post_purchase')
 
-describe('Ritora served offers (Formula 2: relax / metabolism / routine v6 — 2026-12-06)', () => {
+describe('Ritora served offers (Formula 2: relax / metabolism v7 complementary packs, routine v6 — 2026-12-06)', () => {
   it('every tier of every offer renews every 28 days with the pack quantity (1/3/5); prices unchanged', () => {
-    expect(Object.fromEntries(sellable.map(o => [o.offer_id, o.version]))).toEqual({ 'ritora-relax': 6, 'ritora-metabolism': 6, 'ritora-routine': 6 }) // served = Formula 2 (2026-12-06)
+    expect(Object.fromEntries(sellable.map(o => [o.offer_id, o.version]))).toEqual({ 'ritora-relax': 7, 'ritora-metabolism': 7, 'ritora-routine': 6 }) // served = Formula 2; relax / metabolism v7 = complementary packs (2026-12-06)
     for (const o of sellable) {
       expect(validateOffer(o)).toEqual([])
       expect(o.tiers.find(t => t.is_default)!.tier_id).toBe('2+1')
@@ -25,7 +28,7 @@ describe('Ritora served offers (Formula 2: relax / metabolism / routine v6 — 2
       }
     }
     const relax = byId('ritora-relax')
-    const row = (tid: string) => { const t = relax.tiers.find(x => x.tier_id === tid)!; return [t.one_time!.price_minor, t.subscription!.acquisition.price_minor, t.subscription!.renewal.price_minor, t.one_time!.shipping_minor, t.subscription!.acquisition.shipping_minor, t.subscription!.renewal.items[0].qty] }
+    const row = (tid: string) => { const t = relax.tiers.find(x => x.tier_id === tid)!; return [t.one_time!.price_minor, t.subscription!.acquisition.price_minor, t.subscription!.renewal.price_minor, t.one_time!.shipping_minor, t.subscription!.acquisition.shipping_minor, t.subscription!.renewal.items.reduce((n, i) => n + i.qty, 0)] }
     expect(row('1x')).toEqual([3999, 3299, 3799, 0, 0, 1]) // shipping always free (owner 2026-12-06)
     expect(row('2+1')).toEqual([7499, 4999, 6999, 0, 0, 3])
     expect(row('3+2')).toEqual([10999, 6799, 9999, 0, 0, 5])
@@ -67,9 +70,9 @@ describe('add-on resolution', () => {
     expect(resolveAddons(relax, ['complement-metabolism'], 'one_time')[0].recurring).toBe(false)
     expect(resolveAddons(relax, ['complement-metabolism'], 'subscription')[0].recurring).toBe(true)
   })
-  it('recurring lines = pack + recurring add-ons; next payment sums every line', () => {
-    const r = relax.tiers.find(t => t.tier_id === '2+1')!.subscription!.renewal
-    const lines = recurringLines(r, resolveAddons(relax, ['complement-metabolism', 'shipping-protection'], 'subscription'))
+  it('recurring lines = pack + recurring add-ons; next payment sums every line (single-product pack, v6)', () => {
+    const r = v6('ritora-relax').tiers.find(t => t.tier_id === '2+1')!.subscription!.renewal
+    const lines = recurringLines(r, resolveAddons(v6('ritora-relax'), ['complement-metabolism', 'shipping-protection'], 'subscription'))
     expect(lines).toEqual([
       { sku: 'RIT-RELAX-POUCH-30-F2', qty: 3, renewal_price_minor: 6999, kind: 'pack' },
       { sku: 'RIT-METAB-POUCH-30-F2', qty: 1, renewal_price_minor: 2499, kind: 'addon', addon_id: 'complement-metabolism' },
