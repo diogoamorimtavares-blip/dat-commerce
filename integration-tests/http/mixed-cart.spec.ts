@@ -26,7 +26,8 @@ async function until<T>(fn: () => Promise<T>, ok: (v: T) => boolean, ms = 25_000
   return v
 }
 const VESPER = 'RIT-RELAX-POUCH-30-F2', BASELINE = 'RIT-METAB-POUCH-30-F2', PROTECT = 'RIT-SHIP-PROTECT'
-/** The owner's example cart: Vesper 3+2 subscription ×1 + Baseline 2+1 one-time ×2 (+ shipping protection). */
+/** The owner's example cart: Vesper 3+2 subscription ×1 + Baseline 2+1 one-time ×2 (+ shipping protection). Offers v7 (complementary
+ *  packs, 2026-12-06): Vesper 3+2 = 3 Vesper + 2 Baseline; each Baseline 2+1 = 2 Baseline + 1 Vesper — prices are v6's. */
 const EXAMPLE = [
   { offer_id: 'ritora-relax', tier_id: '3+2', purchase: 'subscription', qty: 1 },
   { offer_id: 'ritora-metabolism', tier_id: '2+1', purchase: 'one_time', qty: 2 },
@@ -176,18 +177,20 @@ medusaIntegrationTestRunner({
       const packs = q.lines.filter((l: any) => l.kind === 'pack')
       expect(packs.every((l: any) => typeof l.line_index === 'number' && l.offer_id && l.tier_id && l.purchase)).toBe(true)
       for (const c of q.cart_lines) expect(packs.filter((l: any) => l.line_index === c.line_index).reduce((n: number, l: any) => n + l.total_minor, 0)).toBe(c.total_minor)
-      expect(packs.filter((l: any) => l.line_index === 1).every((l: any) => l.recurring === false && l.sku === BASELINE)).toBe(true)
+      expect(packs.filter((l: any) => l.line_index === 1).every((l: any) => l.recurring === false)).toBe(true)
+      const units = (i: number, sku: string) => packs.filter((l: any) => l.line_index === i && l.sku === sku).reduce((n: number, l: any) => n + l.qty, 0)
+      expect([units(0, VESPER), units(0, BASELINE), units(1, BASELINE), units(1, VESPER)]).toEqual([3, 2, 4, 2]) // v7 complementary packs
       expect(q.lines.filter((l: any) => l.sku === PROTECT)).toEqual([expect.objectContaining({ qty: 1, total_minor: 495, recurring: true, addon_id: 'shipping-protection' })])
       expect(q.lines.filter((l: any) => l.kind === 'gift').map((l: any) => l.bonus_id)).toEqual(['guide-routine'])
       expect(q.next_payment).toMatchObject({ amount_minor: EXAMPLE_RENEWAL, cadence_days: 28, units: 5, shipping_minor: 0, date: addDays(new Date(), 28).toISOString().slice(0, 10) })
-      expect(q.next_payment.items.map((i: any) => [i.sku, i.qty, i.total_minor, i.kind, i.line_index ?? null])).toEqual([[VESPER, 5, 9999, 'pack', 0], [PROTECT, 1, 495, 'addon', null]])
-      expect(q.offer).toMatchObject({ offer_id: 'ritora-relax', tier_id: '3+2', purchase: 'subscription', version: 6 })
+      expect(q.next_payment.items.map((i: any) => [i.sku, i.qty, i.total_minor, i.kind, i.line_index ?? null])).toEqual([[VESPER, 3, 6000, 'pack', 0], [BASELINE, 2, 3999, 'pack', 0], [PROTECT, 1, 495, 'addon', null]])
+      expect(q.offer).toMatchObject({ offer_id: 'ritora-relax', tier_id: '3+2', purchase: 'subscription', version: 7 })
       expect(q.consent_text_key).toBe('consent.subscription.es')
       // restore (clean URL) returns the locked lines
       const r = await api.get(`/store/dr/checkout/session/${s.session_id}`, hdr({ 'x-dr-session-token': s.token }))
       expect(r.data.session.lines).toEqual([
-        { line_index: 0, offer_id: 'ritora-relax', offer_version: 6, tier_id: '3+2', purchase: 'subscription', qty: 1 },
-        { line_index: 1, offer_id: 'ritora-metabolism', offer_version: 6, tier_id: '2+1', purchase: 'one_time', qty: 2 }])
+        { line_index: 0, offer_id: 'ritora-relax', offer_version: 7, tier_id: '3+2', purchase: 'subscription', qty: 1 },
+        { line_index: 1, offer_id: 'ritora-metabolism', offer_version: 7, tier_id: '2+1', purchase: 'one_time', qty: 2 }])
       expect(r.data.session).toMatchObject({ offer_id: 'ritora-relax', tier_id: '3+2', purchase: 'subscription', addon_ids: ['shipping-protection'] })
       expect(r.data.quote.total_now_minor).toBe(EXAMPLE_TOTAL)
     })
@@ -217,20 +220,21 @@ medusaIntegrationTestRunner({
       expect(await ledger({ order_id: c.order_id })).toEqual([expect.objectContaining({ kind: 'charge', amount_minor: EXAMPLE_TOTAL })])
       const qty = (sku: string) => o.items.filter((i: any) => i.variant_sku === sku).reduce((n: number, i: any) => n + Number(i.quantity), 0)
       expect([qty(VESPER), qty(BASELINE), qty(PROTECT)]).toEqual([5, 6, 1])
-      expect(o.items.filter((i: any) => i.variant_sku === BASELINE).every((i: any) => i.metadata.line_index === 1 && i.metadata.purchase === 'one_time' && i.metadata.recurring === false)).toBe(true)
+      expect(o.items.filter((i: any) => i.metadata.line_index === 1).every((i: any) => i.metadata.purchase === 'one_time' && i.metadata.recurring === false)).toBe(true)
+      expect(o.items.filter((i: any) => i.metadata.line_index === 0).every((i: any) => i.metadata.purchase === 'subscription' && i.metadata.recurring === true)).toBe(true)
       expect(o.metadata.dr).toMatchObject({ offer: { offer_id: 'ritora-relax', tier_id: '3+2', purchase: 'subscription' }, bonuses: [{ bonus_id: 'guide-routine', kind: 'digital_guide' }], recurring_total_minor: EXAMPLE_RENEWAL, cadence_days: 28,
         next_payment_disclosed: { amount_minor: EXAMPLE_RENEWAL, cadence_days: 28 }, addon_ids: ['shipping-protection'] })
       expect(o.metadata.dr.cart_lines.map((l: any) => [l.offer_id, l.tier_id, l.purchase, l.qty, l.total_minor])).toEqual([['ritora-relax', '3+2', 'subscription', 1, 6799], ['ritora-metabolism', '2+1', 'one_time', 2, 14998]])
 
       const sb = await sub(c.subscription_id)
-      expect(sb).toMatchObject({ status: 'active', offer_id: 'ritora-relax', tier_id: '3+2', cadence_days: 28, items: [{ sku: VESPER, qty: 5 }], renewal_price_minor: 9999, shipping_minor: 0, email, consent: expect.objectContaining({ accepted: true }) })
-      expect(sb.lines.map((l: any) => [l.sku, l.qty, l.renewal_price_minor, l.kind])).toEqual([[VESPER, 5, 9999, 'pack'], [PROTECT, 1, 495, 'addon']])
-      expect(sb.lines.some((l: any) => l.sku === BASELINE)).toBe(false) // one-time lines never recur
+      expect(sb).toMatchObject({ status: 'active', offer_id: 'ritora-relax', offer_version: 7, tier_id: '3+2', cadence_days: 28, items: [{ sku: VESPER, qty: 3 }, { sku: BASELINE, qty: 2 }], renewal_price_minor: 9999, shipping_minor: 0, email, consent: expect.objectContaining({ accepted: true }) })
+      expect(sb.lines.map((l: any) => [l.sku, l.qty, l.renewal_price_minor, l.kind])).toEqual([[VESPER, 3, 6000, 'pack'], [BASELINE, 2, 3999, 'pack'], [PROTECT, 1, 495, 'addon']])
+      expect(sb.lines.some((l: any) => l.line_index === 1)).toBe(false) // one-time lines never recur
       // the confirmation page
       const sum = (await api.get(`/store/dr/orders/${c.order_id}/summary`, hdr({ 'x-dr-bff-secret': 'test-bff' }))).data.summary
       expect(sum).toMatchObject({ total_minor: EXAMPLE_TOTAL, subscription: { amount_minor: EXAMPLE_RENEWAL, cadence_days: 28 }, bonuses: [{ bonus_id: 'guide-routine', kind: 'digital_guide' }] })
       expect(sum.cart_lines).toHaveLength(2)
-      expect(sum.lines.filter((l: any) => l.sku === BASELINE).every((l: any) => l.line_index === 1 && l.purchase === 'one_time')).toBe(true)
+      expect(sum.lines.filter((l: any) => l.line_index === 1).every((l: any) => l.purchase === 'one_time')).toBe(true)
       // events carry every line
       const ev = await until(() => (C().resolve('dr_event') as any).listDrEventLogs({ order_id: c.order_id }), l => l.some((e: any) => e.name === 'Subscription Started') && l.some((e: any) => e.name === 'Order Placed'))
       const placed = ev.find((e: any) => e.name === 'Order Placed').payload
@@ -243,8 +247,7 @@ medusaIntegrationTestRunner({
       const ro = await orderOf(rep.orders[rep.charged.indexOf(c.subscription_id)])
       expect(ro.metadata.dr).toMatchObject({ is_renewal: true, renewal_index: 1, subscription_id: c.subscription_id, total_minor: EXAMPLE_RENEWAL })
       const rq = (sku: string) => ro.items.filter((i: any) => i.variant_sku === sku).reduce((n: number, i: any) => n + Number(i.quantity), 0)
-      expect([...new Set(ro.items.map((i: any) => i.variant_sku))].sort()).toEqual([PROTECT, VESPER].sort()) // no Baseline: one-time lines never recur
-      expect([rq(VESPER), rq(PROTECT)]).toEqual([5, 1])
+      expect([rq(VESPER), rq(BASELINE), rq(PROTECT)]).toEqual([3, 2, 1]) // the Vesper 3+2 composition only: the one-time Baseline packs never recur
       expect(ro.items.reduce((n: number, i: any) => n + minor(i.unit_price) * Number(i.quantity), 0)).toBe(EXAMPLE_RENEWAL)
       expect(await ledger({ order_id: ro.id })).toEqual([expect.objectContaining({ amount_minor: EXAMPLE_RENEWAL })])
     })
@@ -307,7 +310,7 @@ medusaIntegrationTestRunner({
       expect(minor(o.payment_collections[0].payments[0].amount)).toBe(q.total_now_minor)
       expect(o.metadata.dr).toMatchObject({ promo_code: '10OFF', discount_minor: q.discount_minor, total_minor: q.total_now_minor })
       expect(await ledger({ order_id: c.order_id })).toEqual([expect.objectContaining({ amount_minor: q.total_now_minor })])
-      expect((await sub(c.subscription_id)).lines.map((l: any) => l.renewal_price_minor)).toEqual([9999, 495])
+      expect((await sub(c.subscription_id)).lines.map((l: any) => l.renewal_price_minor)).toEqual([6000, 3999, 495])
     })
 
     it('hold lapse on a mixed cart: released, and each line re-priced from its offer\'s CURRENT version (the others keep theirs)', async () => {
@@ -322,7 +325,7 @@ medusaIntegrationTestRunner({
       try {
         const g = await api.get(`/store/dr/checkout/sessions/${s.session_id}`, hdr())
         expect(g.data.quote).toMatchObject({ reservation: null, reservation_expired: true, total_now_minor: 6799 + 2 * 7299 + 495 })
-        expect(g.data.quote.cart_lines.map((c: any) => [c.offer_id, c.offer_version])).toEqual([['ritora-relax', 6], ['ritora-metabolism', next.version]])
+        expect(g.data.quote.cart_lines.map((c: any) => [c.offer_id, c.offer_version])).toEqual([['ritora-relax', 7], ['ritora-metabolism', next.version]])
         const p = await api.patch(`/store/dr/checkout/sessions/${s.session_id}`, { email: 'lapse-mix@example.com' }, hdr()) // the buyer is back: a new hold over every line
         expect(p.data.quote.reservation.expires_at).toBeTruthy()
         expect(Object.fromEntries((await holdRows(s.session_id)).map((r: any) => [r.inventory_item_id, Number(r.quantity)]))).toEqual({ [await itemIdOf(VESPER)]: 5, [await itemIdOf(BASELINE)]: 6 })
@@ -368,7 +371,7 @@ medusaIntegrationTestRunner({
       expect(await ledger({ order_id: c.order_id, kind: 'charge' })).toEqual([expect.objectContaining({ provider, amount_minor: EXAMPLE_TOTAL })])
       const sb = await sub(c.subscription_id)
       expect(sb.payment_provider).toBe(provider); expect(sb.payment_method_ref).toMatch(ref)
-      expect(sb.lines.map((l: any) => [l.sku, l.qty, l.renewal_price_minor])).toEqual([[VESPER, 5, 9999], [PROTECT, 1, 495]])
+      expect(sb.lines.map((l: any) => [l.sku, l.qty, l.renewal_price_minor])).toEqual([[VESPER, 3, 6000], [BASELINE, 2, 3999], [PROTECT, 1, 495]])
       const rep = await runRenewals(C(), addDays(new Date(), 29))
       expect(rep.charged).toContain(c.subscription_id)
       const ro = await orderOf(rep.orders[rep.charged.indexOf(c.subscription_id)])

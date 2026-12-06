@@ -12,8 +12,8 @@ switched off (see **Formula 1 / Formula 2** below).
 
 | Offer | Served (Formula 2) | Formula 1 version | Sold as | Notes |
 |---|---|---|---|---|
-| `ritora-relax` | **6** | 5 | [01] Vesper, pack ladder | v4 terms + post-purchase list + complement refill 24.99 |
-| `ritora-metabolism` | **6** | 5 | [02] Baseline, pack ladder | same as relax |
+| `ritora-relax` | **7** (v6 superseded) | 5 | [01] Vesper, complementary pack ladder | v6 terms, complementary packs (below) |
+| `ritora-metabolism` | **7** (v6 superseded) | 5 | [02] Baseline, complementary pack ladder | same as relax |
 | `ritora-routine` | **6** | 4 | The Two-Sided Day (both products) | no complement add-on, no post-purchase |
 | `ritora-pp-metabolism` | **2** | 1 | one-click step after a Vesper order | `presentation: post_purchase` |
 | `ritora-pp-relax` | **2** | 1 | one-click step after a Baseline order | `presentation: post_purchase` |
@@ -23,7 +23,36 @@ Each Formula 2 version has exactly the terms of its Formula 1 version. Only the 
 and subscriptions sold on them keep their terms. In `contracts/provisional-offers.json`, `offers` holds the served
 versions (the storefront reads only these) and `formula1_offers` holds the Formula 1 versions (seeded as well).
 
-## Tiers and prices (relax / metabolism, v4 = v5)
+## Complementary packs (offers v7, owner 2026-12-06: "change the composition, not the pricing")
+
+`ritora-relax@7` and `ritora-metabolism@7` are v6 with one change: each tier's pack holds pouches of the other protocol.
+Every price, the default tier, the 28-day cadence, free shipping, the gift, the add-ons and the post-purchase list are
+v6's (a unit test asserts it). The composition is the same in `one_time`, the subscription first order and the renewal,
+so renewals ship the composition that was sold.
+
+| Tier | Vesper (`ritora-relax@7`) | Baseline (`ritora-metabolism@7`) |
+|---|---|---|
+| `1x` | 1 Vesper | 1 Baseline |
+| `2+1` | 2 Vesper + 1 Baseline | 2 Baseline + 1 Vesper |
+| `3+2` | 3 Vesper + 2 Baseline | 3 Baseline + 2 Vesper |
+
+- **Versions:** v7 is served. v6 (single-product packs) is in `superseded_offers` and is seeded, so orders and subscriptions
+  sold on v6 keep resolving to it. Their records keep the single-product pack.
+- **Switch:** a v7 pack sells both products, so it is served only while both are switched to Formula 2 (the default).
+  With one product switched off, that product's offers fall back to Formula 1 v5, and the other product falls back to its
+  v6 single-product pack.
+- **Lines:** each pack line is split per SKU at cent-exact unit prices (2+1 Vesper one-time 74.99 = 2 × 25.00 Vesper +
+  1 × 24.99 Baseline). The titles are "Ritora [01] Vesper" and "Ritora [02] Baseline", never a formula label. This applies
+  to quote lines, order lines, the order summary, next-payment items, subscription lines, fulfilment lines (one per SKU)
+  and the reservation (each SKU × qty).
+- **Supply days:** the validator and the `change_cadence` command read a pack's supply as its longest-lasting SKU
+  (2 Vesper + 1 Baseline = 60 days, not 30). Nothing changes for single-SKU packs or the routine. `supply_days` stays
+  30 / 90 / 150.
+- **Portal requests on a v7 subscription keep the composition:** `change_quantity` 5 on a Vesper 2+1 renews 3 Vesper +
+  2 Baseline, and `swap_product` turns 2 Vesper + 1 Baseline into 2 Baseline + 1 Vesper. Each is priced from the published
+  bundle with exactly those items. A v6 single-product subscription stays single-product.
+
+## Tiers and prices (relax / metabolism, v4 = v5 = v6 = v7)
 
 | Tier | Pouches | One-time | Subscription first order | Each renewal | Default |
 |---|---|---|---|---|---|
@@ -66,6 +95,13 @@ with `ritora-pp-relax`.
 | 0 (upsell) | 2 pouches of the other protocol | 29.99 | the pp offer's default tier `2x` |
 | 1 (downsell, after "No thanks") | 1 pouch | 12.99 | the pp offer's cheapest tier `1x` |
 
+- **No complement twice (owner 2026-12-06).** A step is left out when the order already carries its product as a complement:
+  - the checkout complement add-on (or a legacy order bump) of that product was accepted;
+  - a post-purchase step of that product was already accepted on this order (recorded as `metadata.dr.post_purchase_products`).
+    So an accepted upsell has no downsell of the same pouch, and an accepted downsell refuses the upsell.
+
+  The pouches inside a v7 pack never count. Accepting a suppressed step answers 409 `complement_already_in_order`.
+  The steps keep their list `index`.
 - `GET /store/dr/post-purchase/:order_id/offers` returns exactly these steps, with a localized `title`.
   `POST …/accept` charges the saved method off-session. It needs the BFF secret plus the buyer's session token (within
   2 h) or a matching signed-in customer. It is idempotent on `idempotency_key`.
@@ -194,7 +230,8 @@ subscription lines together. Send `lines` on `POST /store/dr/checkout/sessions` 
 ## Deploy (VPS)
 
 1. `git pull`, then `npm run build`. There is no database migration.
-2. `npm run seed`. This upserts the served and Formula 1 offer versions and renames the products in place. It also adds
+2. `npm run seed`. This upserts the served, superseded (relax / metabolism v6) and Formula 1 offer versions, so v7 is
+   served from then on. It also renames the products in place. It also adds
    the Formula 2 variants and their inventory items; the levels are created at `RITORA_INITIAL_STOCK`, default 0.
    Existing levels, prices, orders and subscriptions are not touched.
 3. **Stock:** the pouches in the warehouse are Formula 2. In Medusa Admin → Inventory, set the Portugal-warehouse

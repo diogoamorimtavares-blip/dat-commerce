@@ -23,6 +23,7 @@ export interface OfferItem {
 }
 
 export interface AcquisitionTerms {
+  /** One or more SKUs: the routine (one of each) and the v7 complementary packs (2 Vesper + 1 Baseline …) sell several. */
   items: OfferItem[]
   price_minor: number            // charged today for the items (before shipping)
   compare_at_minor?: number      // only a real, verifiable reference (e.g. the one-time price) — never invented
@@ -132,6 +133,51 @@ export function packProducts(o: Pick<OfferVersion, 'tiers'>): FormulaProduct[] {
   return [...out]
 }
 
+/**
+ * Days one person's shipment lasts, for a pack of one or more SKUs: the LONGEST-lasting SKU (qty summed per SKU × its
+ * servings-days). A renewal that comes sooner than that (minus RENEWAL_LEAD_DAYS) overstocks that SKU — which is the defect the
+ * validator and the cadence command refuse without the multi_user override. Single-SKU packs and the routine (one of each)
+ * read as before; a complementary pack (v7: 2 Vesper + 1 Baseline) reads 60 days, not the 30 of its smaller SKU. NaN when a
+ * SKU's supply is unknown.
+ */
+export function perPersonSupplyDays(items: { sku: string; qty: number }[]): number {
+  const bySku = new Map<string, number>()
+  for (const i of items) bySku.set(i.sku, (bySku.get(i.sku) ?? 0) + i.qty)
+  if (!bySku.size) return NaN
+  return Math.max(...[...bySku].map(([sku, qty]) => (SKU_SUPPLY_DAYS[sku] ?? NaN) * qty))
+}
+
+/**
+ * Complementary packs (owner 2026-12-06, offers v7: "change the composition, not the pricing"): each product's pack ladder
+ * ships the product plus pouches of the OTHER protocol — total pouches → [own, complement]. Mirrors the tiers of
+ * ritora-relax@7 / ritora-metabolism@7 (a unit test holds the two together); used to keep a subscription's composition when
+ * its quantity or product changes (src/lib/subscription-requests.ts).
+ */
+export const COMPLEMENTARY_PACK_SPLIT: Readonly<Record<number, readonly [number, number]>> = { 1: [1, 0], 3: [2, 1], 5: [3, 2] }
+export const otherProduct = (p: FormulaProduct): FormulaProduct => (p === 'relax' ? 'metabolism' : 'relax')
+/** Pouch units per product of a pack (service SKUs and unknown SKUs ignored). */
+export function packUnitsByProduct(items: { sku: string; qty: number }[]): Map<FormulaProduct, number> {
+  const out = new Map<FormulaProduct, number>()
+  for (const i of items) { const f = formulaOfSku(i.sku); if (f) out.set(f.product, (out.get(f.product) ?? 0) + i.qty) }
+  return out
+}
+/** The pack's lead product: the only product, or the one with strictly more pouches (complementary pack); null for a tie
+ *  (the routine: one of each) or no pouch. */
+export function packLeadProduct(items: { sku: string; qty: number }[]): FormulaProduct | null {
+  const by = [...packUnitsByProduct(items)].sort((a, b) => b[1] - a[1])
+  if (!by.length) return null
+  return by.length === 1 || by[0][1] > by[1][1] ? by[0][0] : null
+}
+/** A complementary pack sells both products with a lead (2 + 1, 3 + 2). */
+export const isComplementaryPack = (items: { sku: string; qty: number }[]) => packUnitsByProduct(items).size === 2 && packLeadProduct(items) !== null
+/** Items of the complementary pack of `units` pouches led by `lead`, in formula generation `gen`; null for an unknown size. */
+export function complementaryPackItems(lead: FormulaProduct, units: number, gen: FormulaGeneration): OfferItem[] | null {
+  const split = COMPLEMENTARY_PACK_SPLIT[units]
+  if (!split) return null
+  const [own, other] = split
+  return [{ sku: FORMULA_SKUS[lead][gen], qty: own }, ...(other ? [{ sku: FORMULA_SKUS[otherProduct(lead)][gen], qty: other }] : [])]
+}
+
 /** Service SKUs: real Medusa variants (priced, on the order) that are NOT physical goods — no inventory, never sent to Supply. */
 export const SHIPPING_PROTECTION_SKU = 'RIT-SHIP-PROTECT'
 export const SERVICE_SKUS: readonly string[] = [SHIPPING_PROTECTION_SKU]
@@ -152,7 +198,7 @@ export function validateOffer(o: OfferVersion): string[] {
     if (!t.subscription && !t.one_time) errs.push(`${o.offer_id}/${t.tier_id}: no purchase option`)
     const s = t.subscription
     if (s) {
-      const perPersonDays = Math.min(...s.renewal.items.map(i => (SKU_SUPPLY_DAYS[i.sku] ?? NaN) * i.qty))
+      const perPersonDays = perPersonSupplyDays(s.renewal.items) // longest-lasting SKU: a mixed pack is checked per SKU
       if (!Number.isFinite(perPersonDays)) errs.push(`${o.offer_id}/${t.tier_id}: unknown SKU supply days`)
       else if (!s.renewal.multi_user && s.renewal.cadence_days < perPersonDays - RENEWAL_LEAD_DAYS)
         errs.push(`${o.offer_id}/${t.tier_id}: renews every ${s.renewal.cadence_days}d but ships ${perPersonDays}d of product`)

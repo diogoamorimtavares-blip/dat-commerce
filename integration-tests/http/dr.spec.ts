@@ -258,10 +258,10 @@ medusaIntegrationTestRunner({
         return buildFulfilmentOrder(data[0])
       }
       const units = (f: any, sku?: string) => f.lines.filter((l: any) => !sku || l.sku === sku).reduce((n: number, l: any) => n + l.qty, 0)
-      // offer, tier, expected pouches per SKU (2+1 = 3 pouches, 3+2 = 5; routine = both SKUs)
+      // offer, tier, expected pouches per SKU (2+1 = 3 pouches, 3+2 = 5; v7 complementary packs: 2 + 1 / 3 + 2 of the other protocol; routine = both SKUs)
       const cases: [string, string, Record<string, number>][] = [
-        ['ritora-relax', '1x', { 'RIT-RELAX-POUCH-30-F2': 1 }], ['ritora-relax', '2+1', { 'RIT-RELAX-POUCH-30-F2': 3 }], ['ritora-relax', '3+2', { 'RIT-RELAX-POUCH-30-F2': 5 }],
-        ['ritora-metabolism', '1x', { 'RIT-METAB-POUCH-30-F2': 1 }], ['ritora-metabolism', '2+1', { 'RIT-METAB-POUCH-30-F2': 3 }], ['ritora-metabolism', '3+2', { 'RIT-METAB-POUCH-30-F2': 5 }],
+        ['ritora-relax', '1x', { 'RIT-RELAX-POUCH-30-F2': 1 }], ['ritora-relax', '2+1', { 'RIT-RELAX-POUCH-30-F2': 2, 'RIT-METAB-POUCH-30-F2': 1 }], ['ritora-relax', '3+2', { 'RIT-RELAX-POUCH-30-F2': 3, 'RIT-METAB-POUCH-30-F2': 2 }],
+        ['ritora-metabolism', '1x', { 'RIT-METAB-POUCH-30-F2': 1 }], ['ritora-metabolism', '2+1', { 'RIT-METAB-POUCH-30-F2': 2, 'RIT-RELAX-POUCH-30-F2': 1 }], ['ritora-metabolism', '3+2', { 'RIT-METAB-POUCH-30-F2': 3, 'RIT-RELAX-POUCH-30-F2': 2 }],
         ['ritora-routine', '1x', { 'RIT-RELAX-POUCH-30-F2': 1, 'RIT-METAB-POUCH-30-F2': 1 }], ['ritora-routine', '2+1', { 'RIT-RELAX-POUCH-30-F2': 3, 'RIT-METAB-POUCH-30-F2': 3 }], ['ritora-routine', '3+2', { 'RIT-RELAX-POUCH-30-F2': 5, 'RIT-METAB-POUCH-30-F2': 5 }],
       ]
       try {

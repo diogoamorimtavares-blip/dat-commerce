@@ -5,9 +5,11 @@ import { pickOfferVersion } from '../offers'
 import { buildFulfilmentOrder } from '../fulfilment/order'
 
 const file = JSON.parse(readFileSync('contracts/provisional-offers.json', 'utf8'))
-const served: OfferVersion[] = file.offers
+// the F2 versions that mirror a Formula 1 version: v6 relax / metabolism (now superseded by the v7 complementary packs) + the
+// routine v6 and pp v2 (still served). v7 changes the composition only and is covered by complementary-packs.unit.spec.ts.
+const served: OfferVersion[] = [...file.superseded_offers, ...file.offers.filter((o: OfferVersion) => o.version !== 7)]
 const f1: OfferVersion[] = file.formula1_offers
-const records = [...served, ...f1].map(o => ({ offer_id: o.offer_id, version: o.version, status: o.status, data: o }))
+const records = [...file.offers, ...file.superseded_offers, ...f1].map(o => ({ offer_id: o.offer_id, version: o.version, status: o.status, data: o }))
 const current = (id: string, active: Set<any>) => pickOfferVersion(records, id, undefined, o => isServable(o, active))
 const env = (v?: string) => (v === undefined ? {} : { RITORA_F2_ACTIVE: v }) as NodeJS.ProcessEnv
 
@@ -41,9 +43,9 @@ describe('Formula 2 (owner 2026-12-06: the pouches shipping from today are Formu
     expect(validateOffer(bad).join()).toMatch(/RIT-RELAX-POUCH-30 is Formula 1 in a Formula 2 version/)
   })
 
-  it('serving: default → every v6; switched off → the latest Formula 1 version; per product; the routine needs both', () => {
+  it('serving: default → v7 packs (both products on) / every other v6; switched off → the latest Formula 1 version; per product; the routine and v7 need both', () => {
     const both = activeF2Products(env())
-    expect(['ritora-relax', 'ritora-metabolism', 'ritora-routine', 'ritora-pp-relax'].map(id => current(id, both).version)).toEqual([6, 6, 6, 2])
+    expect(['ritora-relax', 'ritora-metabolism', 'ritora-routine', 'ritora-pp-relax'].map(id => current(id, both).version)).toEqual([7, 7, 6, 2])
     const none = activeF2Products(env('none'))
     expect(['ritora-relax', 'ritora-metabolism', 'ritora-routine', 'ritora-pp-relax'].map(id => current(id, none).version)).toEqual([5, 5, 4, 1])
     const relaxOnly = activeF2Products(env('relax'))

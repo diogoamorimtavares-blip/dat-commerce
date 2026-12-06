@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { ContainerRegistrationKeys, Modules } from '@medusajs/framework/utils'
 import { createOrdersWorkflow } from '@medusajs/medusa/core-flows'
 import { DUNNING_RETRY_DAYS, RENEWAL_REMINDER_DAYS_BEFORE, type SaveOffer, type SubscriptionCommand, type CancelReason } from '../../contracts/subscription'
-import { RENEWAL_LEAD_DAYS, RITORA_CADENCE_DAYS, SERVICE_SKUS, SKU_SUPPLY_DAYS, type OfferVersion } from '../../contracts/offer'
+import { RENEWAL_LEAD_DAYS, RITORA_CADENCE_DAYS, SERVICE_SKUS, perPersonSupplyDays, type OfferVersion } from '../../contracts/offer'
 import type { AvailableAddon, SubscriptionLine, SubscriptionLinesResponse } from '../../contracts/subscription'
 import { linesTotal, packRenewalLines, splitByWeight, subscriptionLines } from './addons'
 import type { Address } from '../../contracts/store-api'
@@ -99,7 +99,8 @@ export async function getOwned(container: any, id: string, who: { id?: string; e
 // ---------- supply / validation ----------
 /** Hard floor on delivery frequency = the 28-day Ritora cadence (owner 2026-12-06; was 30). Same code as the datsites mock adapter (cadence_below_supply). */
 export const MIN_CADENCE_DAYS = RITORA_CADENCE_DAYS
-export const supplyDays = (items: { sku: string; qty: number }[]) => Math.min(...items.map(i => (SKU_SUPPLY_DAYS[i.sku] ?? NaN) * i.qty))
+/** Same rule as validateOffer: the longest-lasting SKU of the pack (a complementary 2 + 1 pack lasts 60 days of its lead product). */
+export const supplyDays = (items: { sku: string; qty: number }[]) => perPersonSupplyDays(items)
 
 async function allOffers(container: any): Promise<OfferVersion[]> {
   const recs = await container.resolve('dr_offer').listOfferVersionRecords({ brand: DEFAULT_BRAND })
@@ -164,7 +165,7 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
     case 'swap': {
       active()
       const key = (items: { sku: string; qty: number }[]) => items.map(i => `${i.sku}x${i.qty}`).sort().join('+')
-      const offers = await allOffers(container)
+      const offers = (await allOffers(container)).sort((a, b) => b.version - a.version) // the newest bundle with exactly these items
       let match: { price: number; ship: number; offer: OfferVersion; tier: string; multi: boolean; cadence: number } | null = null
       for (const o of offers) for (const t of o.tiers) if (t.subscription && key(t.subscription.renewal.items) === key(cmd.items)) {
         const r = t.subscription.renewal
