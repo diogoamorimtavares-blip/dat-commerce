@@ -26,10 +26,41 @@ export type ListOffersResponse = { offers: OfferVersion[] }
  *  An invalid/absent token is ignored for `real`/`test` purposes only if omitted; a WRONG token is rejected 403. */
 export interface TestModeFlag { token: string; real?: boolean }
 
+/**
+ * Mixed cart (owner P0 2026-12-06): one checkout session = every line of the storefront cart — several offers, several packs,
+ * quantities, one-time AND subscription lines together. ONE payment, ONE order; ONE subscription record holding only the
+ * subscription lines (× qty) + recurring add-ons. Brand-agnostic: every line names its own offer; all lines must be offers of
+ * the same brand, sold in the session market.
+ *
+ * Pricing per line = exactly what a single-offer session for that offer / tier / purchase charges, × qty (pack discount
+ * included; subscription lines at the acquisition price, one-time lines at the one-time price). Same offer + version + tier +
+ * purchase sent twice → merged into one line (qty summed). Limits: 1..MAX_SESSION_LINES lines, qty 1..MAX_LINE_QTY.
+ */
+export interface SessionLineInput {
+  offer_id: string
+  /** omitted → the offer's current version (exactly as `offer_version` on a single session) */
+  offer_version?: number
+  tier_id: string
+  purchase: PurchaseType
+  /** how many of this pack (cart quantity), integer >= 1 */
+  qty: number
+}
+export const MAX_SESSION_LINES = 10
+export const MAX_LINE_QTY = 20
+
 export interface CreateSessionRequest {
   test?: TestModeFlag
+  /**
+   * Mixed cart. When present (non-empty) it is the source of truth: `offer_id` / `offer_version` / `tier_id` / `purchase` are
+   * then ignored (they may be omitted). `addon_ids` are ORDER-level: each id is resolved against the cart lines whose offer
+   * lists it — a subscription line's offer first (so a recurring add-on recurs whenever the order has a subscription line),
+   * else the first line's. Unknown everywhere → 422 addon_not_allowed. Legacy `order_bump_offer_ids` are refused with lines
+   * (422 bumps_not_supported). Errors: 422 invalid_lines | brand_mismatch | cadence_mismatch | offer_not_sellable | ….
+   */
+  lines?: SessionLineInput[]
   /** Optional funnel (contracts/funnel.ts): its bump / post-purchase lists and payment routing apply to this session. */
   funnel_id?: string
+  /** Single-offer session (unchanged). With `lines`, send lines[0]'s values here for old readers (ignored; may be omitted). */
   offer_id: string
   offer_version?: number          // omitted → current approved/provisional
   tier_id: string
@@ -79,6 +110,9 @@ export interface PromotionError { code: PromoErrorCode; promo_code: string }
 
 // PATCH /store/dr/checkout/sessions/:id  (change tier / purchase type / bumps / address / email)
 export interface UpdateSessionRequest {
+  /** Replace EVERY line of the session (mixed cart; also turns a single-offer session into a mixed one). A session created
+   *  with `lines` refuses `tier_id` / `purchase` (422 session_has_lines): send `lines` instead. */
+  lines?: SessionLineInput[]
   tier_id?: string
   purchase?: PurchaseType
   /** Replaces the session's add-on selection ([] = none). Omit to keep it. */
@@ -101,6 +135,9 @@ export type UpdateSessionResponse = Omit<CreateSessionResponse, 'purchase_event_
 // unknown id → 404. Slides the reservation like a PATCH (the buyer is on the page).
 export interface CheckoutSessionState {
   session_id: string
+  /** Mixed-cart sessions only: the locked lines (offer_version resolved). Absent on a single-offer session. The single fields
+   *  below then carry lines[0] (offer_id / offer_version / tier_id) and `purchase` = 'subscription' when ANY line is one. */
+  lines?: (Required<SessionLineInput> & { line_index: number })[]
   offer_id: string
   offer_version: number           // the locked version (re-priced to the current one when the reservation lapsed)
   tier_id: string
@@ -141,9 +178,36 @@ export interface QuoteLine {
   compare_at_minor?: number       // add-on reference price (only when the offer states one)
   recurring: boolean              // true ⇒ this line is charged + shipped again at every renewal
   formula_generation?: import('./offer').FormulaGeneration   // pouch lines only: the formula this SKU ships
+  /** Mixed-cart sessions only. Pack lines: the cart line they belong to (Quote.cart_lines[line_index]) and its offer / tier /
+   *  purchase. Add-on lines: offer_id / offer_version = the offer the add-on was resolved from (no line_index). */
+  line_index?: number
+  offer_id?: string
+  offer_version?: number
+  tier_id?: string
+  purchase?: PurchaseType
+}
+/** Mixed-cart sessions only: one entry per cart line, in request order (after merging duplicates). */
+export interface QuoteCartLine {
+  line_index: number
+  offer_id: string; offer_version: number; tier_id: string; purchase: PurchaseType; qty: number
+  /** Customer-facing offer name ("Ritora [01] Vesper", "The Two-Sided Day"), localized; absent for an unnamed offer. */
+  title?: string
+  formula_generation: import('./offer').FormulaGeneration
+  units: number                   // goods units shipped today for this line (pack units × qty)
+  unit_minor: number              // ONE pack today (the line's acquisition price)
+  total_minor: number             // unit_minor × qty (= the sum of this line's pack QuoteLines)
+  /** Real reference only: subscription lines → the same pack's one-time price × qty (when higher); one-time lines → the
+   *  offer's own compare_at × qty when it states one. Absent otherwise (never invented). */
+  compare_at_minor?: number
+  shipping_minor: number          // this pack's own first-order shipping fee under its offer (the ORDER fee: Quote.shipping_minor)
+  /** Subscription lines: what this line charges at each renewal (renewal price × qty); null for one-time lines. */
+  renewal_total_minor: number | null
+  recurring: boolean              // = purchase === 'subscription'
 }
 /** One line of the first renewal (pack + every recurring add-on). */
-export interface NextPaymentItem { sku: string; qty: number; title: string; unit_minor: number; total_minor: number; kind: 'pack' | 'addon'; addon_id?: string; formula_generation?: import('./offer').FormulaGeneration }
+export interface NextPaymentItem { sku: string; qty: number; title: string; unit_minor: number; total_minor: number; kind: 'pack' | 'addon'; addon_id?: string; formula_generation?: import('./offer').FormulaGeneration
+  /** Mixed-cart sessions only (pack items): the cart line this renewal item comes from. */
+  line_index?: number; offer_id?: string; tier_id?: string }
 
 /** One promotion Medusa applied to the session (the customer's code, or an automatic promotion). */
 export interface QuotePromotion {
@@ -170,7 +234,13 @@ export interface Quote {
   promotions: QuotePromotion[]
   /** `title`: customer-facing offer name ("Ritora [01] Vesper", "The Two-Sided Day" / ES / FR), absent for an unnamed offer. */
   /** `formula_generation`: 1 | 2 — the formula this version's packs ship (contracts/offer.ts FORMULA_SKUS). */
+  /** Mixed cart: lines[0]'s offer / version / tier, with `purchase` = 'subscription' when ANY line is a subscription. */
   offer: { offer_id: string; version: number; tier_id: string; purchase: PurchaseType; title?: string; formula_generation: import('./offer').FormulaGeneration }
+  /** Mixed-cart sessions only: every cart line (absent on single-offer sessions). Shipping rule (stated here, per order):
+   *  shipping_minor = 0 when ANY line ships free under its own offer; otherwise the highest line fee (charged once). */
+  cart_lines?: QuoteCartLine[]
+  /** Mixed cart: only the RECURRING lines — subscription packs × qty at their renewal price + recurring add-ons; null when the
+   *  cart has no subscription line. Renewal shipping uses the same rule as the order (0 when any subscription line renews free). */
   next_payment: null | {          // null for one-time
     /** The first renewal charge = pack renewal + every recurring add-on renewal + renewal shipping, AFTER any
      *  renewal-flagged promotion (default: full renewal prices). */
@@ -265,13 +335,17 @@ export type PostPurchaseOffersResponse = { order_id: string; steps: PostPurchase
 // GET /store/dr/orders/:ref/summary  (ref = order_… or the checkout session token cart_…) → { summary: OrderSummary }
 // For the confirmation page only: refused (410) once the order is older than DR_ORDER_SUMMARY_MAX_AGE_HOURS (72); when DR_BFF_SECRET is
 // set, x-dr-bff-secret is required. 404 code 'order_pending' = the session exists but its order is not completed yet.
-export interface OrderSummaryLine { sku: string; title: string; qty: number; unit_minor: number; total_minor: number; kind?: QuoteLineKind; addon_id?: string; recurring?: boolean; formula_generation?: import('./offer').FormulaGeneration }
+export interface OrderSummaryLine { sku: string; title: string; qty: number; unit_minor: number; total_minor: number; kind?: QuoteLineKind; addon_id?: string; recurring?: boolean; formula_generation?: import('./offer').FormulaGeneration
+  /** Mixed-cart orders only (pack lines): the cart line, as in QuoteLine. */
+  line_index?: number; offer_id?: string; tier_id?: string; purchase?: PurchaseType }
 export interface OrderSummary {
   order_id: string; order_display_id: string; created_at: string; currency: 'EUR'; market: MarketKey
   email_masked: string
   lines: OrderSummaryLine[]
   subtotal_minor: number; shipping_minor: number; discount_minor: number; total_minor: number; tax_included_minor: number
   offer: { offer_id: string; version: number; tier_id: string; purchase: PurchaseType; title?: string; formula_generation: import('./offer').FormulaGeneration }
+  /** Mixed-cart orders only: the cart lines as quoted (same shape as Quote.cart_lines). */
+  cart_lines?: QuoteCartLine[]
   funnel_id?: string
   shipping_address: Omit<Address, 'phone' | 'country_code'> & { country_code: string }
   subscription: null | { id: string; status: string; next_charge_at: string | null; amount_minor: number; cadence_days: number; items: { sku: string; qty: number }[]; units: number
