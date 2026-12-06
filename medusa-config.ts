@@ -69,6 +69,7 @@ export default defineConfig({
     { resolve: '@medusajs/medusa/payment', options: { providers: paymentProviders } },
     { resolve: './src/modules/dr_offer', key: 'dr_offer' },
     { resolve: './src/modules/dr_subscription', key: 'dr_subscription' },
+    { resolve: './src/modules/dr_subscription_request', key: 'dr_subscription_request' },
     { resolve: './src/modules/dr_event', key: 'dr_event' },
     { resolve: './src/modules/dr_fulfilment', key: 'dr_fulfilment' },
     { resolve: './src/modules/dr_reporting', key: 'dr_reporting' },

@@ -5,7 +5,7 @@
  * Medusa is the only subscription system for DAT Commerce brands. Nothing is imported from Shopify/Appstle;
  * TuttiBear's Shopify subscriptions are out of scope (see docs/PLATFORM_SHOPIFY_INDEPENDENCE.md).
  */
-export type SubscriptionStatus = 'active' | 'paused' | 'past_due' | 'cancelled' | 'expired'
+export type SubscriptionStatus = 'active' | 'paused' | 'past_due' | 'cancel_requested' | 'cancelled' | 'expired'  // cancel_requested: a member asked to cancel (contracts/subscription-requests.ts) — never charged
 
 /** One recurring line of a subscription (charged + shipped at every renewal). */
 export interface SubscriptionLine {
