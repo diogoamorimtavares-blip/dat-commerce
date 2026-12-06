@@ -1,14 +1,18 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { ContainerRegistrationKeys, Modules } from '@medusajs/framework/utils'
 import {
   addShippingMethodToCartWorkflow, addToCartWorkflow, completeCartWorkflow, createCartWorkflow,
   createCustomersWorkflow, createPaymentCollectionForCartWorkflow, createPaymentSessionsWorkflow,
   deleteLineItemsWorkflow, updateCartWorkflow, updateOrderWorkflow,
 } from '@medusajs/medusa/core-flows'
-import type { OfferVersion } from '../../contracts/offer'
+import { SERVICE_SKUS, type OfferBonus, type OfferVersion } from '../../contracts/offer'
 import type {
-  Address, CompleteResponse, CreateSessionRequest, CreateSessionResponse, InitPaymentRequest, InitPaymentResponse, Quote, QuoteLine, UpdateSessionRequest, UpdateSessionResponse,
+  Address, CheckoutPresentation, CheckoutSessionState, CompleteResponse, CreateSessionRequest, CreateSessionResponse, GetSessionResponse, InitPaymentRequest, InitPaymentResponse, Quote, QuoteLine, UpdateSessionRequest, UpdateSessionResponse,
 } from '../../contracts/store-api'
+import type { SubscriptionLine } from '../../contracts/subscription'
+import { bonusesFor, linesTotal, recurringLines, resolveAddons, unitsOf } from './addons'
+import { holdExpiry, isLapsed, placeHold, extendHold, releaseHold, type CartHold } from './reservation'
+import { safeEqual } from './safe-equal'
 import { DEFAULT_BRAND, brandDisplayId, vatRate } from './brand'
 import { DrError, addDays, allocateLines, pickOfferVersion, resolveTerms, vatIncluded, findTier } from './offers'
 import { checkoutStartedWithEmail, emitLifecycle } from './events'
@@ -28,6 +32,15 @@ const PROVIDER_IDS: Record<string, string> = { stripe: 'pp_stripe_stripe', paypa
 export interface DrCartMeta {
   offer_id: string; offer_version: number; tier_id: string; purchase: 'subscription' | 'one_time'
   market: 'es' | 'fr'; locale: string; bumps: string[]
+  /** Opt-in add-ons the buyer selected (OfferVersion.addons ids). */
+  addon_ids?: string[]
+  presentation?: CheckoutPresentation
+  /** sha256 of the session token returned at create (GET /store/dr/checkout/session/:id). */
+  token_hash?: string
+  /** 10-minute inventory hold + price lock (lib/reservation.ts). null/absent = no hold. */
+  hold?: CartHold | null
+  /** The previous hold lapsed: released, and the session was re-priced from the current offer version. */
+  hold_expired?: boolean
   attribution: any; experiment: any; purchase_event_id: string
   marketing_consent?: boolean
   subscription_consent?: any
@@ -70,11 +83,21 @@ async function variantIdsBySku(container: any, skus: string[]): Promise<Record<s
   return map
 }
 
-/** Lines for the main offer + order bumps (bump = the bumped offer's smallest tier, one-time price). */
-async function buildLines(container: any, offer: OfferVersion, tier_id: string, purchase: 'subscription' | 'one_time', bumps: string[], funnel_id?: string) {
+export interface DrLine {
+  sku: string; qty: number; unit_minor: number
+  bump: string | null                 // legacy bump offer id
+  kind: 'pack' | 'addon'
+  addon_id?: string
+  recurring: boolean                  // charged + shipped again at every renewal
+  compare_at_minor?: number
+}
+
+/** Lines for the main offer + opt-in add-ons + legacy order bumps (bump = the bumped offer's smallest tier, one-time price). */
+async function buildLines(container: any, offer: OfferVersion, tier_id: string, purchase: 'subscription' | 'one_time', bumps: string[], funnel_id?: string, addonIds: string[] = []) {
   const terms = resolveTerms(offer, tier_id, purchase)
-  const main = allocateLines(terms.acquisition.items, terms.acquisition.price_minor).map(l => ({ ...l, bump: null as string | null }))
-  const bumpLines: typeof main = []
+  const sub = purchase === 'subscription'
+  const main: DrLine[] = allocateLines(terms.acquisition.items, terms.acquisition.price_minor).map(l => ({ ...l, bump: null, kind: 'pack', recurring: sub }))
+  const bumpLines: DrLine[] = []
   let shipping = terms.acquisition.shipping_minor
   // a funnel's bump list (when non-empty) overrides the offer's own
   const fb = funnel_id ? (await getFunnel(container, funnel_id)).order_bump_offer_ids : []
@@ -84,35 +107,64 @@ async function buildLines(container: any, offer: OfferVersion, tier_id: string, 
     const bo = await getOffer(container, bid)
     const t = bo.tiers[0]
     if (!t.one_time) continue
-    bumpLines.push(...allocateLines(t.one_time.items, t.one_time.price_minor).map(l => ({ ...l, bump: bid })))
+    bumpLines.push(...allocateLines(t.one_time.items, t.one_time.price_minor).map(l => ({ ...l, bump: bid, kind: 'addon' as const, addon_id: `bump:${bid}`, recurring: false })))
   }
-  return { terms, lines: [...main, ...bumpLines], shipping_minor: shipping }
+  const addons = resolveAddons(offer, addonIds, purchase)
+  const bumpSkus = new Set(bumpLines.map(l => l.sku))
+  const clash = addons.find(a => a.kind === 'product' && bumpSkus.has(a.sku))
+  if (clash) throw new DrError('bump_addon_conflict', `${clash.addon_id} and an order bump add the same product; send addon_ids only`, 422)
+  const addonLines: DrLine[] = addons.flatMap(a => allocateLines([{ sku: a.sku, qty: a.qty }], a.acquisition.price_minor)
+    .map(l => ({ ...l, bump: null, kind: 'addon' as const, addon_id: a.addon_id, recurring: a.recurring, ...(a.acquisition.compare_at_minor ? { compare_at_minor: a.acquisition.compare_at_minor } : {}) })))
+  const recurring: SubscriptionLine[] = terms.renewal ? recurringLines(terms.renewal, addons) : []
+  return { terms, lines: [...main, ...addonLines, ...bumpLines], shipping_minor: shipping, recurring, gifts: bonusesFor(offer, tier_id) }
 }
 
-export async function buildQuote(container: any, cartId: string): Promise<Quote> {
+const cartItem = (l: DrLine, variantId: string) => ({
+  variant_id: variantId, quantity: l.qty, unit_price: toMajor(l.unit_minor), is_tax_inclusive: true,
+  ...(SERVICE_SKUS.includes(l.sku) ? { requires_shipping: false } : {}),
+  metadata: { sku: l.sku, bump: l.bump, kind: l.kind, recurring: l.recurring, ...(l.addon_id ? { addon_id: l.addon_id } : {}) },
+})
+
+/** First-order bonus as a quote line (digital guide: no SKU, no cart line — recorded on the order snapshot). */
+export const giftLine = (b: OfferBonus): QuoteLine => ({ sku: b.sku ?? `bonus:${b.bonus_id}`, title: b.bonus_id, qty: 1, unit_minor: 0, total_minor: 0, is_gift: true, kind: 'gift', bonus_id: b.bonus_id, recurring: false })
+
+/** Recurring lines → next_payment items (title from the cart / variant titles). */
+export const nextPaymentItems = (rec: SubscriptionLine[], titles: Record<string, string>) =>
+  rec.map(l => ({ sku: l.sku, qty: l.qty, title: titles[l.sku] ?? l.sku, unit_minor: Math.round(l.renewal_price_minor / l.qty), total_minor: l.renewal_price_minor, kind: l.kind, ...(l.addon_id ? { addon_id: l.addon_id } : {}) }))
+
+/**
+ * The quote. `hold`: 'check' (default) releases a lapsed hold and re-prices from the current offer version; 'slide' also
+ * (re)places / extends the 10-minute hold — used by create, PATCH, the clean-URL restore and payment init.
+ */
+export async function buildQuote(container: any, cartId: string, hold: 'check' | 'slide' = 'check'): Promise<Quote> {
+  const { expired } = await refreshHold(container, cartId, hold)
   const cart = await retrieveCart(container, cartId)
   const dr: DrCartMeta = cart.metadata?.dr
   if (!dr) throw new DrError('not_a_dr_session', 'cart is not a DR session', 404)
   const offer = await getOffer(container, dr.offer_id, dr.offer_version)
-  const { terms, lines, shipping_minor } = await buildLines(container, offer, dr.tier_id, dr.purchase, dr.bumps, dr.funnel_id)
+  const { terms, lines, shipping_minor, recurring, gifts } = await buildLines(container, offer, dr.tier_id, dr.purchase, dr.bumps, dr.funnel_id, dr.addon_ids)
   const titles: Record<string, string> = {}
   for (const it of cart.items ?? []) titles[it.variant_sku ?? it.metadata?.sku] = it.product_title ?? it.title
-  const qlines: QuoteLine[] = lines.map(l => ({ sku: l.sku, title: titles[l.sku] ?? l.sku, qty: l.qty, unit_minor: l.unit_minor, total_minor: l.qty * l.unit_minor, is_gift: false }))
+  const qlines: QuoteLine[] = lines.map(l => ({ sku: l.sku, title: titles[l.sku] ?? l.sku, qty: l.qty, unit_minor: l.unit_minor, total_minor: l.qty * l.unit_minor, is_gift: false, kind: l.kind,
+    ...(l.addon_id ? { addon_id: l.addon_id } : {}), ...(l.compare_at_minor ? { compare_at_minor: l.compare_at_minor } : {}), recurring: l.recurring }))
+  qlines.push(...gifts.map(giftLine))
   const subtotal = qlines.reduce((n, l) => n + l.total_minor, 0)
   const promos = await cartPromotions(container, cart)
   const total = Math.max(0, subtotal + shipping_minor - promos.discount_minor)
   let next_payment: Quote['next_payment'] = null
   if (terms.renewal) {
-    const rc = renewalCharge({ renewal_price_minor: terms.renewal.price_minor, shipping_minor: terms.renewal.shipping_minor, items: terms.renewal.items, renewal_promotions: renewalPromotionsOf(promos.applied) }, 1)
+    const rc = renewalCharge({ renewal_price_minor: linesTotal(recurring), shipping_minor: terms.renewal.shipping_minor, items: recurring, renewal_promotions: renewalPromotionsOf(promos.applied) }, 1)
     next_payment = {
       amount_minor: rc.amount_minor,
       ...(rc.promo_minor ? { discount_minor: rc.promo_minor } : {}),
-      date: addDays(new Date(cart.created_at ?? Date.now()), terms.renewal.cadence_days).toISOString().slice(0, 10),
+      shipping_minor: rc.shipping_minor,
+      date: addDays(new Date(), terms.renewal.cadence_days).toISOString().slice(0, 10),
       cadence_days: terms.renewal.cadence_days,
-      units: terms.renewal.items.reduce((n, i) => n + i.qty, 0),
-      items: terms.renewal.items.map(i => ({ sku: i.sku, qty: i.qty })),
+      units: unitsOf(recurring),
+      items: nextPaymentItems(recurring, titles),
     }
   }
+  const live = !cart.completed_at && !dr.order_id && dr.hold && !isLapsed(dr.hold)
   return {
     currency: 'EUR', lines: qlines, subtotal_minor: subtotal, discount_minor: promos.discount_minor, shipping_minor,
     promo_code: dr.promo_code ?? null, promotions: promos.quote,
@@ -120,7 +172,95 @@ export async function buildQuote(container: any, cartId: string): Promise<Quote>
     offer: { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase },
     next_payment, consent_text_key: dr.purchase === 'subscription' ? `consent.subscription.${dr.market}` : '',
     shipping_options: await shippingChoices(container, cartId, shipping_minor),
+    reservation: live ? { expires_at: dr.hold!.expires_at } : null,
+    ...(expired ? { reservation_expired: true } : {}),
   }
+}
+
+const cartLinesOf = (cart: any) => (cart.items ?? []).map((i: any) => ({ sku: i.variant_sku ?? i.metadata?.sku, qty: Number(i.quantity) }))
+const saveDr = async (container: any, cartId: string, patch: Partial<DrCartMeta>) => {
+  const fresh = await retrieveCart(container, cartId)
+  await updateCartWorkflow(container).run({ input: { id: cartId, metadata: { ...fresh.metadata, dr: { ...fresh.metadata.dr, ...patch } } } })
+}
+
+/** Replace the cart's lines (+ shipping) with `lines`; payment must be re-initialised afterwards. */
+async function replaceItems(container: any, cart: any, lines: DrLine[], shipping_minor: number) {
+  const vmap = await variantIdsBySku(container, [...new Set(lines.map(l => l.sku))])
+  if (cart.items?.length) await deleteLineItemsWorkflow(container).run({ input: { cart_id: cart.id, ids: cart.items.map((i: any) => i.id) } })
+  await addToCartWorkflow(container).run({ input: { cart_id: cart.id, items: lines.map(l => cartItem(l, vmap[l.sku])) } as any })
+  await applyShipping(container, cart.id, shipping_minor)
+}
+
+/** Price lock lapsed: move the session to the CURRENT offer version (same tier / purchase / still-offered add-ons). */
+async function repriceToCurrent(container: any, cart: any, dr: DrCartMeta): Promise<boolean> {
+  const cur = await getOffer(container, dr.offer_id).catch(() => null)
+  if (!cur || cur.version === dr.offer_version) return false
+  try { resolveTerms(cur, dr.tier_id, dr.purchase) } catch { return false } // tier / purchase withdrawn: keep the quoted version
+  const addon_ids = (dr.addon_ids ?? []).filter(id => (cur.addons ?? []).some(a => a.addon_id === id))
+  const bumps = dr.bumps.filter(b => cur.order_bump_offer_ids.includes(b))
+  const { lines, shipping_minor } = await buildLines(container, cur, dr.tier_id, dr.purchase, bumps, dr.funnel_id, addon_ids)
+  await saveDr(container, cart.id, { offer_version: cur.version, addon_ids, bumps, ...(cart.payment_collection ? { payment_provider: undefined } : {}) })
+  await replaceItems(container, cart, lines, shipping_minor)
+  const promo = (await retrieveCart(container, cart.id)).metadata.dr.promo_code
+  if (promo) {
+    try { await setPromoCode(container, cart.id, promo) } catch (e) { if (!(e instanceof PromoError)) throw e; await setPromoCode(container, cart.id, null) }
+  }
+  return true
+}
+
+/** Hold lifecycle for one session (see lib/reservation.ts). Returns whether a lapsed hold was found (→ reservation_expired). */
+export async function refreshHold(container: any, cartId: string, mode: 'check' | 'slide'): Promise<{ expired: boolean }> {
+  return container.resolve(Modules.LOCKING).execute(`dr:hold:${cartId}`, async () => {
+    let cart = await retrieveCart(container, cartId)
+    let dr: DrCartMeta | undefined = cart.metadata?.dr
+    if (!dr || cart.completed_at || dr.order_id) return { expired: false }
+    const now = new Date()
+    let expired = false
+    if (dr.hold && isLapsed(dr.hold, now)) {
+      await releaseHold(container, dr.hold)
+      await saveDr(container, cartId, { hold: null, hold_expired: true })
+      await repriceToCurrent(container, cart, { ...dr, hold: null })
+      cart = await retrieveCart(container, cartId); dr = cart.metadata.dr as DrCartMeta
+      expired = true
+    }
+    if (mode === 'slide') {
+      const until = holdExpiry(now)
+      let hold = dr.hold ? await extendHold(container, dr.hold, until) : null
+      if (!hold) { await releaseHold(container, dr.hold); hold = await placeHold(container, cartId, cartLinesOf(cart), until) }
+      await saveDr(container, cartId, { hold, ...(expired ? {} : { hold_expired: false }) })
+    }
+    return { expired: expired || (!dr.hold && !!dr.hold_expired && mode === 'check') }
+  })
+}
+
+/** Lines changed (tier / purchase / add-ons): the old hold no longer matches — release it; the next 'slide' places a new one. */
+async function dropHold(container: any, dr: DrCartMeta) {
+  await releaseHold(container, dr.hold)
+  dr.hold = null
+}
+
+const hashToken = (t: string) => createHash('sha256').update(t).digest('hex')
+
+/** GET /store/dr/checkout/session/:id — restore for the clean checkout URL (token from create). Slides the hold. */
+export async function getSessionState(container: any, id: string, token: string | undefined): Promise<GetSessionResponse> {
+  const cart = await retrieveCart(container, id)
+  const dr: DrCartMeta | undefined = cart.metadata?.dr
+  if (!dr) throw new DrError('session_not_found', 'checkout session not found', 404)
+  if (!token || !dr.token_hash || !safeEqual(hashToken(token), dr.token_hash)) throw new DrError('session_token_invalid', 'invalid session token', 401)
+  const completed = !!(cart.completed_at || dr.order_id)
+  const quote = await buildQuote(container, id, completed ? 'check' : 'slide')
+  const fresh: DrCartMeta = (await retrieveCart(container, id)).metadata.dr
+  const a = cart.shipping_address
+  const session: CheckoutSessionState = {
+    session_id: id, offer_id: fresh.offer_id, offer_version: fresh.offer_version, tier_id: fresh.tier_id, purchase: fresh.purchase,
+    addon_ids: fresh.addon_ids ?? [], order_bump_offer_ids: fresh.bumps ?? [], presentation: fresh.presentation ?? 'clean', funnel_id: fresh.funnel_id ?? null,
+    market: fresh.market, locale: fresh.locale, attribution: fresh.attribution ?? null, experiment: fresh.experiment ?? null,
+    email: cart.email ?? null,
+    shipping_address: a?.address_1 ? { first_name: a.first_name, last_name: a.last_name, address_1: a.address_1, ...(a.address_2 ? { address_2: a.address_2 } : {}), city: a.city, postal_code: a.postal_code, ...(a.province ? { province: a.province } : {}), country_code: String(a.country_code ?? '').toLowerCase() as any, ...(a.phone ? { phone: a.phone } : {}) } : null,
+    marketing_consent: !!fresh.marketing_consent, promo_code: fresh.promo_code ?? null, payment_provider: (fresh.payment_provider as any) ?? null,
+    status: completed ? 'completed' : 'open', order_id: fresh.order_id ?? null,
+  }
+  return { session, quote }
 }
 
 const CART_FIELDS = ['id', 'email', 'created_at', 'region_id', 'sales_channel_id', 'customer_id', 'completed_at', 'currency_code', 'metadata',
@@ -186,17 +326,20 @@ export async function createSession(container: any, req: CreateSessionRequest, s
     funnel = await getFunnel(container, req.funnel_id)
     if (!funnel.offer_ids.includes(offer.offer_id)) throw new DrError('offer_not_in_funnel', `${offer.offer_id} is not sold by funnel ${req.funnel_id}`, 422)
   }
-  const { lines, shipping_minor } = await buildLines(container, offer, req.tier_id, req.purchase, req.order_bump_offer_ids ?? [], req.funnel_id)
+  const addon_ids = [...new Set(req.addon_ids ?? [])]
+  const presentation: CheckoutPresentation = req.presentation && ['clean', 'express', 'funnel'].includes(req.presentation) ? req.presentation : 'clean'
+  const { lines, shipping_minor } = await buildLines(container, offer, req.tier_id, req.purchase, req.order_bump_offer_ids ?? [], req.funnel_id, addon_ids)
   const skus = [...new Set(lines.map(l => l.sku))]
   const vmap = await variantIdsBySku(container, skus)
+  const token = randomBytes(24).toString('base64url')
   const meta: DrCartMeta = {
     offer_id: offer.offer_id, offer_version: offer.version, tier_id: req.tier_id, purchase: req.purchase, market: req.market,
-    locale: req.locale, bumps: req.order_bump_offer_ids ?? [], ...(funnel ? { funnel_id: funnel.funnel_id, funnel_version: funnel.version } : {}), attribution: req.attribution, experiment: req.experiment, purchase_event_id: randomUUID(), ...(client.ip ? { client_ip: client.ip } : {}), ...(client.ua ? { client_ua: client.ua } : {}), ...(client.url ? { checkout_url: client.url } : {}), ...flagsOf(testKind),
+    locale: req.locale, bumps: req.order_bump_offer_ids ?? [], addon_ids, presentation, token_hash: hashToken(token), hold: null, ...(funnel ? { funnel_id: funnel.funnel_id, funnel_version: funnel.version } : {}), attribution: req.attribution, experiment: req.experiment, purchase_event_id: randomUUID(), ...(client.ip ? { client_ip: client.ip } : {}), ...(client.ua ? { client_ua: client.ua } : {}), ...(client.url ? { checkout_url: client.url } : {}), ...flagsOf(testKind),
   }
   const { result: cart } = await createCartWorkflow(container).run({
     input: {
       region_id: await regionIdFor(container, req.market), sales_channel_id: await salesChannelId(container, scId), currency_code: 'eur',
-      items: lines.map(l => ({ variant_id: vmap[l.sku], quantity: l.qty, unit_price: toMajor(l.unit_minor), is_tax_inclusive: true, metadata: { sku: l.sku, bump: l.bump } })),
+      items: lines.map(l => cartItem(l, vmap[l.sku])),
       metadata: { dr: meta },
     } as any,
   })
@@ -217,7 +360,7 @@ export async function createSession(container: any, req: CreateSessionRequest, s
     customer: { id: '', email: '', marketing_consent: false }, offer: { offer_id: offer.offer_id, version: offer.version, tier_id: req.tier_id, purchase: req.purchase },
     attribution_id: req.attribution?.attribution_id, attribution: req.attribution, experiment: req.experiment, ...flagsOf(testKind),
   } as any).catch(() => {})
-  return { session_id: cart.id, quote: await buildQuote(container, cart.id), purchase_event_id: meta.purchase_event_id, ...(promotion_error ? { promotion_error } : {}) }
+  return { session_id: cart.id, token, quote: await buildQuote(container, cart.id, 'slide'), purchase_event_id: meta.purchase_event_id, ...(promotion_error ? { promotion_error } : {}) }
 }
 
 function normalizePromoInputSafe(raw: unknown): { value: string | null; error?: CreateSessionResponse['promotion_error'] } {
@@ -228,26 +371,26 @@ function normalizePromoInputSafe(raw: unknown): { value: string | null; error?: 
 }
 
 export async function updateSession(container: any, id: string, req: UpdateSessionRequest): Promise<UpdateSessionResponse> {
-  const cart = await retrieveCart(container, id)
+  let cart = await retrieveCart(container, id)
   if (cart.completed_at) throw new DrError('session_completed', 'session already completed', 409)
   const promoChange = req.promo_code !== undefined
   const promoCode = promoChange ? normalizePromoInput(req.promo_code) : undefined // malformed → 422 before anything is saved
+  // a lapsed hold first moves the session to the current offer version; the PATCH then applies on top of it
+  const { expired } = await refreshHold(container, id, 'check')
+  if (expired) cart = await retrieveCart(container, id)
   const dr: DrCartMeta = { ...cart.metadata.dr }
-  const repriced = req.tier_id !== undefined || req.purchase !== undefined || req.order_bump_offer_ids !== undefined
+  const repriced = req.tier_id !== undefined || req.purchase !== undefined || req.order_bump_offer_ids !== undefined || req.addon_ids !== undefined
   if (req.tier_id) dr.tier_id = req.tier_id
   if (req.purchase) dr.purchase = req.purchase
   if (req.order_bump_offer_ids) dr.bumps = req.order_bump_offer_ids
+  if (req.addon_ids) dr.addon_ids = [...new Set(req.addon_ids)]
   if (req.marketing_consent !== undefined) dr.marketing_consent = req.marketing_consent
   if (repriced) {
     const offer = await getOffer(container, dr.offer_id, dr.offer_version)
-    const { lines, shipping_minor } = await buildLines(container, offer, dr.tier_id, dr.purchase, dr.bumps, dr.funnel_id)
-    const vmap = await variantIdsBySku(container, [...new Set(lines.map(l => l.sku))])
-    if (cart.items?.length) await deleteLineItemsWorkflow(container).run({ input: { cart_id: id, ids: cart.items.map((i: any) => i.id) } })
-    await addToCartWorkflow(container).run({
-      input: { cart_id: id, items: lines.map(l => ({ variant_id: vmap[l.sku], quantity: l.qty, unit_price: toMajor(l.unit_minor), is_tax_inclusive: true, metadata: { sku: l.sku, bump: l.bump } })) } as any,
-    })
+    const { lines, shipping_minor } = await buildLines(container, offer, dr.tier_id, dr.purchase, dr.bumps, dr.funnel_id, dr.addon_ids) // invalid → 4xx before anything changes
+    await replaceItems(container, cart, lines, shipping_minor)
     if (cart.payment_collection) dr.payment_provider = undefined // payment must be re-initialised after a reprice
-    await applyShipping(container, id, shipping_minor)
+    await dropHold(container, dr) // re-held below with the new lines
   }
   const data: any = { metadata: { ...cart.metadata, dr } }
   if (req.email) {
@@ -279,10 +422,13 @@ export async function updateSession(container: any, id: string, req: UpdateSessi
     }
   }
   if (req.shipping_address?.address_1) await recordFunnelStep(container, 'Checkout Shipping Submitted', id, dr, 'ship', { country_code: req.shipping_address.country_code ?? null })
-  return { session_id: id, quote: await buildQuote(container, id), ...(promotion_error ? { promotion_error } : {}) }
+  const quote = await buildQuote(container, id, 'slide')
+  return { session_id: id, quote: expired ? { ...quote, reservation_expired: true } : quote, ...(promotion_error ? { promotion_error } : {}) }
 }
 
 export async function initPayment(container: any, id: string, req: InitPaymentRequest): Promise<InitPaymentResponse> {
+  // re-quote first: slides the hold (or, if it lapsed, re-prices from the current offer version and holds again)
+  const quote = await buildQuote(container, id, 'slide')
   const cart = await retrieveCart(container, id)
   const dr: DrCartMeta = { ...cart.metadata.dr }
   if (dr.purchase === 'subscription') {
@@ -294,7 +440,6 @@ export async function initPayment(container: any, id: string, req: InitPaymentRe
   if ((req as any).test) resolveTestMode({ flag: (req as any).test }) // a wrong token is a hard 403; the session's own flag decides the mode
   if (req.provider === 'manual_test' && !manualTestAllowed(kind)) throw new DrError('provider_unavailable', 'manual_test is not available', 403)
   if (kind === 'test' && req.provider !== 'manual_test') throw new DrError('test_mode_requires_manual_test', 'test orders must use manual_test (use real=1 for a controlled real payment)', 422)
-  const quote = await buildQuote(container, id)
   let pc = cart.payment_collection
   if (!pc) {
     await createPaymentCollectionForCartWorkflow(container).run({ input: { cart_id: id } })
@@ -351,17 +496,26 @@ export async function completeSession(container: any, id: string, idempotency_ke
     if (!cart.email || !cart.shipping_address?.address_1) throw new DrError('session_incomplete', 'email and shipping address are required', 422)
     if (!dr.payment_provider) throw new DrError('payment_not_initialised', 'initialise payment first', 422)
     await recordFunnelStep(container, 'Checkout Submitted', id, dr, `submit:${idempotency_key}`, { payment_provider: dr.payment_provider })
+    // Hand the stock over: our checkout hold is released and Medusa reserves for the ORDER lines inside completeCart.
+    // If completion does not produce an order, the hold is put back (until its original expiry) so the buyer can retry.
+    const hold = dr.hold ?? null
+    if (hold) { await releaseHold(container, hold); await saveDr(container, id, { hold: null }) }
+    const restoreHold = async () => {
+      if (!hold || isLapsed(hold)) return
+      try { await saveDr(container, id, { hold: await placeHold(container, id, cartLinesOf(cart), new Date(hold.expires_at)) }) } catch { /* out of stock meanwhile: no hold, no countdown */ }
+    }
     let result: any
     try {
       result = (await completeCartWorkflow(container).run({ input: { id }, throwOnError: false })) as any
-    } catch (e: any) { return { status: 'failed', error_code: e.message } }
+    } catch (e: any) { await restoreHold(); return { status: 'failed', error_code: e.message } }
     if (result.errors?.length) {
+      await restoreHold()
       const action = await pendingAction(cart, dr)
       if (action) return action
       return { status: 'failed', error_code: String(result.errors[0]?.error?.message ?? 'complete_failed').slice(0, 200) }
     }
     const order = result.result?.order ?? result.result
-    if (!order?.id) return (await pendingAction(cart, dr)) ?? { status: 'requires_action' }
+    if (!order?.id) { await restoreHold(); return (await pendingAction(cart, dr)) ?? { status: 'requires_action' } }
     await finalizeOrder(container, order.id, idempotency_key)
     return responseFor(container, order.id, id)
   })
@@ -418,15 +572,21 @@ export async function finalizeOrder(container: any, orderId: string, idempotency
     const cart = cartId ? await retrieveCart(container, cartId) : null
     const dr: DrCartMeta | undefined = cart?.metadata?.dr
     if (!dr) return null // not a DR order
+    await releaseHold(container, dr.hold).catch(() => {}) // webhook-completed carts: never keep the checkout hold next to the order's reservation
     const offer = await getOffer(container, dr.offer_id, dr.offer_version)
     const terms = resolveTerms(offer, dr.tier_id, dr.purchase)
+    const addons = resolveAddons(offer, dr.addon_ids, dr.purchase)
+    const recurring: SubscriptionLine[] = terms.renewal ? recurringLines(terms.renewal, addons) : []
+    const recurringGoods = linesTotal(recurring)
+    const gifts = bonusesFor(offer, dr.tier_id)
     const display_id = brandDisplayId(order.display_id)
     const totalMinor = Math.round(Number(order.total) * 100)
     // Promotions: Medusa copied the cart adjustments onto the order; record the code(s) + amount for reporting / CS.
     const promos = await cartPromotions(container, cart)
     const orderDiscount = Math.max(0, Math.round((Number(order.original_total ?? order.total) - Number(order.total)) * 100)) || promos.discount_minor
     const renewal_promotions = renewalPromotionsOf(promos.applied)
-    const firstRenewal = terms.renewal ? renewalCharge({ renewal_price_minor: terms.renewal.price_minor, shipping_minor: terms.renewal.shipping_minor, items: terms.renewal.items, renewal_promotions }, 1) : null
+    const firstRenewal = terms.renewal ? renewalCharge({ renewal_price_minor: recurringGoods, shipping_minor: terms.renewal.shipping_minor, items: recurring, renewal_promotions }, 1) : null
+    const recurringTotal = terms.renewal ? recurringGoods + terms.renewal.shipping_minor : null
     const snapshot: any = {
       brand: DEFAULT_BRAND, display_id, offer: { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase, snapshot: offer },
       market: dr.market, locale: dr.locale, attribution: dr.attribution, experiment: dr.experiment, attribution_id: dr.attribution?.attribution_id,
@@ -436,10 +596,13 @@ export async function finalizeOrder(container: any, orderId: string, idempotency
       next_payment_disclosed: terms.renewal ? { amount_minor: firstRenewal!.amount_minor, cadence_days: terms.renewal.cadence_days, ...(firstRenewal!.promo_minor ? { discount_minor: firstRenewal!.promo_minor } : {}) } : null,
       discount_minor: orderDiscount, promo_code: dr.promo_code ?? null,
       promotions: promos.applied.map(a => ({ code: a.code, promotion_id: a.promotion_id, label: a.label, automatic: a.automatic, discount_minor: a.discount_minor, applies_to_renewals: !!a.renewal, renewal_cycles: a.renewal?.cycles ?? null })),
+      addon_ids: addons.map(a => a.addon_id), presentation: dr.presentation ?? 'clean',
+      bonuses: gifts.map(b => ({ bonus_id: b.bonus_id, kind: b.kind })),
+      recurring_lines: recurring, recurring_total_minor: recurringTotal, cadence_days: terms.renewal?.cadence_days ?? null,
     }
     let sub: any = null
     if (dr.purchase === 'subscription' && terms.renewal) {
-      sub = await createSubscriptionFromOrder(container, { order, cart, dr, offer, terms, paymentSessionData: sessionData(cart, dr), renewalPromotions: renewal_promotions })
+      sub = await createSubscriptionFromOrder(container, { order, cart, dr, offer, terms, lines: recurring, paymentSessionData: sessionData(cart, dr), renewalPromotions: renewal_promotions })
       snapshot.subscription_id = sub.id
     }
     await updateOrderWorkflow(container).run({ input: { id: orderId, user_id: 'system', metadata: { ...order.metadata, ...flagsOf(dr.test ? 'test' : dr.controlled_test ? 'controlled' : null), dr: snapshot } } as any })
@@ -452,15 +615,22 @@ export async function finalizeOrder(container: any, orderId: string, idempotency
       fee_minor: refs.financials?.fee_minor ?? null, net_minor: refs.financials?.net_minor ?? null, balance_transaction_id: refs.financials?.balance_transaction_id ?? null,
       subscription_id: snapshot.subscription_id ?? null, seller_entity: snapshot.seller_entity ?? null, test: !!dr.test, controlled_test: !!dr.controlled_test, kind_detail: 'first_order',
     })
-    await container.resolve(Modules.CART).updateCarts(cartId, { metadata: { ...cart.metadata, dr: { ...dr, order_id: orderId } } })
+    await container.resolve(Modules.CART).updateCarts(cartId, { metadata: { ...cart.metadata, dr: { ...dr, order_id: orderId, hold: null } } })
     const customer = { id: order.customer_id ?? '', email: order.email, marketing_consent: !!dr.marketing_consent, first_name: order.shipping_address?.first_name, last_name: order.shipping_address?.last_name, phone: order.shipping_address?.phone ?? undefined, postal_code: order.shipping_address?.postal_code, city: order.shipping_address?.city, country_code: order.shipping_address?.country_code }
-    const items = (order.items ?? []).map((i: any) => ({ sku: i.variant_sku, qty: Number(i.quantity), unit_minor: Math.round(Number(i.unit_price) * 100) }))
+    // every line of the order (pack + add-ons + legacy bumps) + the first-order gifts, so Klaviyo matches the order
+    const items = [
+      ...(order.items ?? []).map((i: any) => ({ sku: i.variant_sku, qty: Number(i.quantity), unit_minor: Math.round(Number(i.unit_price) * 100), title: i.product_title ?? i.title,
+        kind: i.metadata?.kind ?? 'pack', ...(i.metadata?.addon_id ? { addon_id: i.metadata.addon_id } : {}), recurring: !!i.metadata?.recurring })),
+      ...gifts.map(b => ({ sku: b.sku ?? `bonus:${b.bonus_id}`, qty: 1, unit_minor: 0, title: b.bonus_id, kind: 'gift' as const, recurring: false })),
+    ]
+    const recurringMeta = recurringTotal !== null ? { recurring_total_minor: recurringTotal, cadence_days: terms.renewal!.cadence_days } : {}
     // CAPI context: client ip/ua come from x-client-ip / x-client-ua on create-session (fallback: attribution.client_*); source url = the checkout URL, not the landing path
     const capiAttribution = dr.attribution ? { ...dr.attribution, client_ip_address: dr.client_ip ?? dr.attribution.client_ip_address, client_user_agent: dr.client_ua ?? dr.attribution.client_user_agent } : dr.attribution
     const sourceUrl = dr.checkout_url ?? process.env.DR_CHECKOUT_URL ?? 'https://ritora.shop/checkout'
     const base = { ...flagsOf(dr.test ? 'test' : dr.controlled_test ? 'controlled' : null), market: dr.market, locale: dr.locale, customer, order_id: orderId, currency: 'EUR' as const, attribution_id: dr.attribution?.attribution_id, offer: snapshot.offer && { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase } }
-    await emitLifecycle(container, { ...base, name: 'Order Placed', event_id: purchaseEventId(orderId), value_minor: chargedMinor, ...(snapshot.promo_code || snapshot.promotions.length ? { discount_minor: orderDiscount, promo_codes: snapshot.promotions.map((p: any) => p.code) } : {}), items, renewal_index: 0, attribution: capiAttribution, experiment: dr.experiment, event_source_url: sourceUrl } as any)
-    if (sub) await emitLifecycle(container, { ...base, name: 'Subscription Started', event_id: subscribeEventId(orderId), subscription_id: sub.id, value_minor: terms.renewal!.price_minor, attribution: capiAttribution, event_source_url: sourceUrl })
+    await emitLifecycle(container, { ...base, name: 'Order Placed', event_id: purchaseEventId(orderId), value_minor: chargedMinor, ...(snapshot.promo_code || snapshot.promotions.length ? { discount_minor: orderDiscount, promo_codes: snapshot.promotions.map((p: any) => p.code) } : {}), items, ...recurringMeta, renewal_index: 0, attribution: capiAttribution, experiment: dr.experiment, event_source_url: sourceUrl } as any)
+    if (sub) await emitLifecycle(container, { ...base, name: 'Subscription Started', event_id: subscribeEventId(orderId), subscription_id: sub.id, value_minor: recurringTotal!, ...recurringMeta,
+      items: recurring.map(l => ({ sku: l.sku, qty: l.qty, unit_minor: Math.round(l.renewal_price_minor / l.qty), kind: l.kind, ...(l.addon_id ? { addon_id: l.addon_id } : {}), recurring: true })), attribution: capiAttribution, event_source_url: sourceUrl })
     return snapshot
   })
 }

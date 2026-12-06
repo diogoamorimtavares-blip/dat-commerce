@@ -70,11 +70,11 @@ describe('post-purchase accept: authentication + buyer binding', () => {
     const c = container()
     const a = await call(c, { secret: 'test-bff' })
     expect(a.statusCode).toBe(200)
-    expect(a.body).toMatchObject({ status: 'completed', charged_minor: 4389 })
+    expect(a.body).toMatchObject({ status: 'completed', charged_minor: 3999 }) // downsell 1x one-time, shipping always free (2026-12-06)
     const b = await call(c, { secret: 'test-bff' })
     expect(b.body.order_id).toBe(a.body.order_id)
     expect(chargeOffSession).toHaveBeenCalledTimes(1)
-    expect(chargeOffSession.mock.calls[0][0]).toMatchObject({ payment_method_ref: 'pm_1', amount_minor: 4389, idempotency_key: `pp:${ORDER}:pp-key-1` })
+    expect(chargeOffSession.mock.calls[0][0]).toMatchObject({ payment_method_ref: 'pm_1', amount_minor: 3999, idempotency_key: `pp:${ORDER}:pp-key-1` })
   })
   it('account flow: BFF-verified customer matching the order is accepted without a session token', async () => {
     const r = await call(container(), { secret: 'test-bff', body: { session_token: undefined, idempotency_key: 'pp-key-acct' }, headers: { 'x-dr-customer-email': 'ANA@example.com' } })

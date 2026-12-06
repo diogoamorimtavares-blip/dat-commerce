@@ -106,7 +106,7 @@ export async function loadOrderFacts(c: any, ids: string[]): Promise<OrderFact[]
     out.push({
       id, display_id: b.display_id ?? null, created_at: new Date(b.created_at), updated_at: b.updated_at ? new Date(b.updated_at) : null, email: b.email ?? null, customer_id: b.customer_id ?? null, status: b.status ?? null,
       meta, top: b.metadata ?? {},
-      items: (t.items ?? []).map((i: any) => ({ sku: i.variant_sku ?? i.metadata?.sku ?? 'unknown', qty: Number(i.quantity ?? 0), bump: i.metadata?.bump ?? null, unit_minor: minor(i.unit_price) })),
+      items: (t.items ?? []).map((i: any) => ({ sku: i.variant_sku ?? i.metadata?.sku ?? 'unknown', qty: Number(i.quantity ?? 0), bump: i.metadata?.bump ?? i.metadata?.addon_id ?? null, unit_minor: minor(i.unit_price) })),
       total_minor: minor(t.total), discount_minor: minor(t.discount_total), shipping_minor: minor(t.shipping_total), tax_minor: minor(t.tax_total),
       payments: pays.get(id) ?? [], refunds: (refs.get(id) ?? []).sort((a, z) => +a.created_at - +z.created_at),
       actual_fee_minor: fees.has(id) ? fees.get(id)! : null,

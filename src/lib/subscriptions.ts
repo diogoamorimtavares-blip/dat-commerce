@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { ContainerRegistrationKeys, Modules } from '@medusajs/framework/utils'
 import { createOrdersWorkflow } from '@medusajs/medusa/core-flows'
 import { DUNNING_RETRY_DAYS, RENEWAL_REMINDER_DAYS_BEFORE, type SaveOffer, type SubscriptionCommand, type CancelReason } from '../../contracts/subscription'
-import { SKU_SUPPLY_DAYS, type OfferVersion } from '../../contracts/offer'
+import { RENEWAL_LEAD_DAYS, RITORA_CADENCE_DAYS, SERVICE_SKUS, SKU_SUPPLY_DAYS, type OfferVersion } from '../../contracts/offer'
+import type { AvailableAddon, SubscriptionLine, SubscriptionLinesResponse } from '../../contracts/subscription'
+import { linesTotal, packRenewalLines, splitByWeight, subscriptionLines } from './addons'
 import type { Address } from '../../contracts/store-api'
 import { DEFAULT_BRAND, brandDisplayId } from './brand'
 import { chargeOffSession } from './charger'
@@ -31,7 +33,9 @@ export function vaultRef(provider: string, session: any, dr: any, cartId: string
   return { ref: `manual_test:${dr.test_vault ?? 'ok'}:${cartId}` }
 }
 
-export async function createSubscriptionFromOrder(container: any, p: { order: any; cart: any; dr: any; offer: OfferVersion; terms: any; paymentSessionData: any; renewalPromotions?: RenewalPromotion[] }) {
+/** cadence_days, items, prices and lines are SNAPSHOTTED here from the order's offer version: a later offer version (e.g. the
+ *  2026-12-06 move to 28 days) never changes an existing subscription. */
+export async function createSubscriptionFromOrder(container: any, p: { order: any; cart: any; dr: any; offer: OfferVersion; terms: any; lines?: SubscriptionLine[]; paymentSessionData: any; renewalPromotions?: RenewalPromotion[] }) {
   const existing = await svc(container).listDrSubscriptions({ origin_order_id: p.order.id })
   if (existing[0]) return existing[0]
   const r = p.terms.renewal
@@ -41,6 +45,7 @@ export async function createSubscriptionFromOrder(container: any, p: { order: an
     brand: DEFAULT_BRAND, customer_id: p.order.customer_id ?? p.cart.customer_id ?? '', email: p.order.email,
     status: 'active', offer_id: p.dr.offer_id, offer_version: p.dr.offer_version, tier_id: p.dr.tier_id, market: p.dr.market, locale: p.dr.locale,
     items: r.items, renewal_price_minor: r.price_minor, shipping_minor: r.shipping_minor, currency: 'EUR', cadence_days: r.cadence_days,
+    lines: p.lines?.length ? p.lines : packRenewalLines(r), // pack + recurring add-ons
     multi_user: !!r.multi_user, next_charge_at: addDays(new Date(), r.cadence_days),
     payment_provider: p.dr.payment_provider, payment_method_ref: vault.ref, provider_customer_ref: vault.customer ?? null,
     shipping_address: pickAddress(a), origin_order_id: p.order.id,
@@ -57,7 +62,9 @@ function pickAddress(a: any): Address {
 // ---------- DTO ----------
 export function toDto(s: any) {
   const iso = (d: any) => (d ? new Date(d).toISOString() : null)
+  const lines = subscriptionLines(s)
   return {
+    lines, next_payment_minor: linesTotal(lines) + Number(s.shipping_minor ?? 0),
     id: s.id, brand: s.brand, customer_id: s.customer_id, status: s.status, offer_id: s.offer_id, offer_version: s.offer_version, tier_id: s.tier_id,
     items: s.items, renewal_price_minor: s.renewal_price_minor, shipping_minor: s.shipping_minor, currency: s.currency, cadence_days: s.cadence_days,
     next_charge_at: iso(s.next_charge_at), paused_until: iso(s.paused_until), payment_provider: s.payment_provider, payment_method_ref: mask(s.payment_method_ref),
@@ -81,8 +88,8 @@ export async function getOwned(container: any, id: string, who: { id?: string; e
 }
 
 // ---------- supply / validation ----------
-/** Hard floor on delivery frequency (one pouch = 30 days). Same code/message as the datsites mock adapter (cadence_below_supply). */
-export const MIN_CADENCE_DAYS = 30
+/** Hard floor on delivery frequency = the 28-day Ritora cadence (owner 2026-12-06; was 30). Same code as the datsites mock adapter (cadence_below_supply). */
+export const MIN_CADENCE_DAYS = RITORA_CADENCE_DAYS
 export const supplyDays = (items: { sku: string; qty: number }[]) => Math.min(...items.map(i => (SKU_SUPPLY_DAYS[i.sku] ?? NaN) * i.qty))
 
 async function allOffers(container: any): Promise<OfferVersion[]> {
@@ -140,9 +147,9 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
       active()
       const c = cmd.cadence_days
       if (!Number.isInteger(c) || c > 365) throw new DrError('invalid_cadence', `cadence must be ${MIN_CADENCE_DAYS}..365 days`)
-      if (c < MIN_CADENCE_DAYS) throw new DrError('cadence_below_supply', 'Delivery cannot be more frequent than monthly') // floor (30d) applies to every subscription, multi_user included
-      const need = supplyDays(sub.items)
-      if (!sub.multi_user && c < need) throw new DrError('cadence_shorter_than_supply', `shipment covers ${need} days; cadence must be at least ${need}`)
+      if (c < MIN_CADENCE_DAYS) throw new DrError('cadence_below_supply', `Delivery cannot be more frequent than every ${MIN_CADENCE_DAYS} days`) // floor applies to every subscription, multi_user included
+      const need = supplyDays(sub.items) - RENEWAL_LEAD_DAYS
+      if (!sub.multi_user && c < need) throw new DrError('cadence_shorter_than_supply', `shipment covers ${need + RENEWAL_LEAD_DAYS} days; cadence must be at least ${need}`)
       return { subscription: await upd({ cadence_days: c, next_charge_at: addDays(now, c) }) }
     }
     case 'swap': {
@@ -156,7 +163,9 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
         if (o.offer_id === sub.offer_id) break
       }
       if (!match) throw new DrError('swap_not_supported', 'no offered bundle matches the requested items')
-      const out = await upd({ items: cmd.items, renewal_price_minor: match.price, shipping_minor: match.ship, offer_id: match.offer.offer_id, offer_version: match.offer.version, tier_id: match.tier, multi_user: match.multi })
+      // stored lines (new subscriptions): replace the pack line(s), keep the recurring add-ons; legacy records keep deriving
+      const lines = Array.isArray(sub.lines) && sub.lines.length ? [...packRenewalLines({ items: cmd.items, price_minor: match.price }), ...sub.lines.filter((l: SubscriptionLine) => l.kind === 'addon')] : sub.lines ?? null
+      const out = await upd({ items: cmd.items, renewal_price_minor: match.price, shipping_minor: match.ship, offer_id: match.offer.offer_id, offer_version: match.offer.version, tier_id: match.tier, multi_user: match.multi, lines })
       await ev('Product Swapped'); return { subscription: out }
     }
     case 'update_address': {
@@ -206,8 +215,44 @@ async function applyCommand(container: any, sub: any, cmd: SubscriptionCommand, 
       else throw new DrError('save_offer_unsupported', 'swap via the swap command', 400)
       await ev('Save Offer Accepted'); return { subscription: out }
     }
+    case 'add_addon': {
+      active()
+      const lines = subscriptionLines(sub)
+      if (lines.some(l => l.addon_id === cmd.addon_id)) throw new DrError('addon_already_active', 'add-on already on this subscription', 409)
+      const a = (await availableAddons(container, sub)).find(x => x.addon_id === cmd.addon_id)
+      if (!a) throw new DrError('addon_not_available', `${cmd.addon_id} cannot be added to this subscription`, 422)
+      // from the NEXT renewal on; cadence, date and the other lines are unchanged
+      return { subscription: await upd({ lines: [...lines, { sku: a.sku, qty: a.qty, renewal_price_minor: a.renewal_price_minor, kind: 'addon', addon_id: a.addon_id }] }) }
+    }
+    case 'remove_addon': {
+      active()
+      const lines = subscriptionLines(sub)
+      if (!lines.some(l => l.kind === 'addon' && l.addon_id === cmd.addon_id)) throw new DrError('addon_not_active', 'add-on is not on this subscription', 404)
+      return { subscription: await upd({ lines: lines.filter(l => l.addon_id !== cmd.addon_id) }) }
+    }
   }
   throw new DrError('unknown_command', 'unknown command')
+}
+
+/** Recurring add-ons of the subscription's offer (its own version, else the current one) not yet on the subscription. */
+export async function availableAddons(container: any, sub: any): Promise<AvailableAddon[]> {
+  const recs = await container.resolve('dr_offer').listOfferVersionRecords({ offer_id: sub.offer_id })
+  const live = recs.filter((r: any) => r.status !== 'retired').sort((a: any, b: any) => b.version - a.version)
+  const own = recs.find((r: any) => r.version === sub.offer_version)?.data as OfferVersion | undefined
+  const offer: OfferVersion | undefined = own?.addons?.length ? own : live[0]?.data
+  const have = new Set(subscriptionLines(sub).map(l => l.addon_id).filter(Boolean))
+  return (offer?.addons ?? []).filter(a => a.recurring_on_subscription && a.renewal && !have.has(a.addon_id))
+    .map(a => ({ addon_id: a.addon_id, kind: a.kind, sku: a.sku, qty: a.qty, renewal_price_minor: a.renewal!.price_minor }))
+}
+
+/** GET /store/dr/subscriptions/:id/lines */
+export async function linesFor(container: any, sub: any): Promise<SubscriptionLinesResponse> {
+  const lines = subscriptionLines(sub)
+  return {
+    subscription_id: sub.id, lines, shipping_minor: Number(sub.shipping_minor ?? 0), next_payment_minor: linesTotal(lines) + Number(sub.shipping_minor ?? 0),
+    cadence_days: sub.cadence_days, next_charge_at: sub.next_charge_at ? new Date(sub.next_charge_at).toISOString() : null,
+    available_addons: sub.status === 'cancelled' || sub.status === 'expired' ? [] : await availableAddons(container, sub),
+  }
 }
 
 /** The portal sends what the provider's setup flow returned; store it in the charger's ref format. */
@@ -267,7 +312,7 @@ export async function runRenewals(container: any, now = new Date()): Promise<Ren
     // reminder
     if ((sub.status === 'active' || sub.status === 'paused') && due > now && due <= addDays(now, RENEWAL_REMINDER_DAYS_BEFORE) && (!sub.last_reminder_for || +new Date(sub.last_reminder_for) !== +due)) {
       await s.updateDrSubscriptions({ id: sub.id, last_reminder_for: due })
-      await lifecycle(container, sub, 'Renewal Upcoming', { value_minor: renewalCharge(sub, sub.renewal_index + 1).amount_minor, renewal_index: sub.renewal_index + 1, next_charge_at: due.toISOString() }); report.reminded.push(sub.id)
+      await lifecycle(container, sub, 'Renewal Upcoming', { value_minor: renewalCharge(sub, sub.renewal_index + 1).amount_minor, renewal_index: sub.renewal_index + 1, next_charge_at: due.toISOString(), ...recurringEventProps(sub) }); report.reminded.push(sub.id)
     }
     if (due > now) continue
     if (sub.status === 'paused' && sub.paused_until && new Date(sub.paused_until) > now) continue
@@ -352,8 +397,17 @@ async function applyRenewalSuccess(container: any, sub: any, idx: number, amount
   const wasPastDue = sub.status === 'past_due'
   await s.updateDrSubscriptions({ id: sub.id, status: 'active', renewal_index: idx, failed_attempts: 0, first_failed_at: null, next_charge_at: addDays(now, sub.cadence_days), next_discount_percent: null, skipped_next: false, paused_until: null, payment_action: null })
   if (wasPastDue) await lifecycle(container, sub, 'Payment Recovered', { order_id: order.id, renewal_index: idx })
-  await lifecycle(container, sub, 'Renewal Succeeded', { order_id: order.id, value_minor: amount, renewal_index: idx, items: sub.items.map((i: any) => ({ sku: i.sku, qty: i.qty, unit_minor: 0 })) })
+  await lifecycle(container, sub, 'Renewal Succeeded', { order_id: order.id, value_minor: amount, renewal_index: idx, ...recurringEventProps(sub), items: order.event_items })
   return order
+}
+
+/** Every recurring line + the recurring total, on subscription lifecycle events (Klaviyo matches the renewal order). */
+export function recurringEventProps(sub: any) {
+  const lines = subscriptionLines(sub)
+  return {
+    recurring_total_minor: linesTotal(lines) + Number(sub.shipping_minor ?? 0), cadence_days: sub.cadence_days,
+    items: lines.map(l => ({ sku: l.sku, qty: l.qty, unit_minor: Math.round(l.renewal_price_minor / l.qty), kind: l.kind, ...(l.addon_id ? { addon_id: l.addon_id } : {}), recurring: true })),
+  }
 }
 
 /**
@@ -389,8 +443,13 @@ export async function createRenewalOrder(container: any, sub: any, idx: number, 
   const regions = await container.resolve(Modules.REGION).listRegions({})
   const region = regions.find((r: any) => r.metadata?.market === sub.market)
   const [sc] = await container.resolve(Modules.SALES_CHANNEL).listSalesChannels({ name: 'Ritora' })
-  const lines = allocateLines(sub.items, goodsMinor)
-  const { data: variants } = await query.graph({ entity: 'variant', fields: ['id', 'sku', 'title', 'product.title'], filters: { sku: lines.map(l => l.sku) } })
+  // Every recurring line (pack + add-ons) at its renewal price; a renewal discount (save offer / promotion) is spread over the
+  // lines in proportion to their price, cent-exact. Post-purchase orders pass no lines (items only).
+  const subLines: SubscriptionLine[] = metaExtra.post_purchase ? [] : subscriptionLines(sub)
+  const lines: { sku: string; qty: number; unit_minor: number; kind: 'pack' | 'addon'; addon_id?: string }[] = subLines.length
+    ? subLines.flatMap((sl, i) => allocateLines([{ sku: sl.sku, qty: sl.qty }], splitByWeight(goodsMinor, subLines.map(x => x.renewal_price_minor))[i]).map(l => ({ ...l, kind: sl.kind, ...(sl.addon_id ? { addon_id: sl.addon_id } : {}) })))
+    : allocateLines(sub.items, goodsMinor).map(l => ({ ...l, kind: 'pack' as const }))
+  const { data: variants } = await query.graph({ entity: 'variant', fields: ['id', 'sku', 'title', 'product.title'], filters: { sku: [...new Set(lines.map(l => l.sku))] } })
   const vm = Object.fromEntries(variants.map((v: any) => [v.sku, v]))
   const a = sub.shipping_address
   const addr = { first_name: a.first_name, last_name: a.last_name, address_1: a.address_1, address_2: a.address_2, city: a.city, postal_code: a.postal_code, province: a.province, country_code: a.country_code, phone: a.phone }
@@ -398,7 +457,8 @@ export async function createRenewalOrder(container: any, sub: any, idx: number, 
     input: {
       region_id: region.id, sales_channel_id: sc.id, currency_code: 'eur', email: sub.email, customer_id: sub.customer_id || undefined, status: 'pending',
       shipping_address: addr, billing_address: addr,
-      items: lines.map(l => ({ variant_id: vm[l.sku].id, title: vm[l.sku].product?.title ?? l.sku, variant_sku: l.sku, quantity: l.qty, unit_price: l.unit_minor / 100, is_tax_inclusive: true, requires_shipping: true })),
+      items: lines.map(l => ({ variant_id: vm[l.sku].id, title: vm[l.sku].product?.title ?? l.sku, variant_sku: l.sku, quantity: l.qty, unit_price: l.unit_minor / 100, is_tax_inclusive: true, requires_shipping: !SERVICE_SKUS.includes(l.sku),
+        metadata: { sku: l.sku, kind: l.kind, recurring: !metaExtra.post_purchase, ...(l.addon_id ? { addon_id: l.addon_id } : {}) } })),
       shipping_methods: [{ name: sub.shipping_minor ? 'Standard shipping' : 'Free shipping', amount: sub.shipping_minor / 100, is_tax_inclusive: true }],
       metadata: {},
     } as any,
@@ -417,7 +477,8 @@ export async function createRenewalOrder(container: any, sub: any, idx: number, 
     net_minor: charge.net_minor ?? null, balance_transaction_id: charge.balance_transaction_id ?? null, subscription_id: (meta as any).subscription_id ?? null,
     seller_entity: meta.seller_entity ?? null, test: !!sub.test, controlled_test: !!sub.controlled_test, occurred_at: now, kind_detail: (meta as any).post_purchase ? 'post_purchase' : 'renewal',
   })
-  return { ...order, metadata: { dr: meta } }
+  const event_items = lines.map(l => ({ sku: l.sku, qty: l.qty, unit_minor: l.unit_minor, title: vm[l.sku].product?.title ?? l.sku, kind: l.kind, ...(l.addon_id ? { addon_id: l.addon_id } : {}), recurring: !metaExtra.post_purchase }))
+  return { ...order, metadata: { dr: meta }, event_items }
 }
 
 // ---------- payment method update ----------

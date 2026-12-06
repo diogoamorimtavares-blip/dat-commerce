@@ -59,6 +59,12 @@ const PRODUCTS = [
   { handle: 'ritora-metabolism', title: 'Ritora Metabolism', sku: 'RIT-METAB-POUCH-30', format: 'gummy', servings: 30, price: 3999 },
 ]
 
+/** Service products (2026-12-06): real variants priced on the order, NOT inventory-managed and never shipped to Supply
+ *  (contracts/offer.ts SERVICE_SKUS). Created when missing (idempotent), never modified afterwards. */
+const SERVICE_PRODUCTS = [
+  { handle: 'ritora-shipping-protection', title: 'Ritora Shipping Protection', sku: 'RIT-SHIP-PROTECT', price: 495 },
+]
+
 /** Initial stocked quantity for a NEW inventory level (env RITORA_INITIAL_STOCK, default 0). Existing levels are never touched. */
 export function initialStockQuantity(raw = process.env.RITORA_INITIAL_STOCK): number {
   const n = Number(raw)
@@ -218,6 +224,17 @@ export async function seedRitora(container: any) {
           prices: [{ amount: p.price / 100, currency_code: 'eur' }] }],
       }] },
     })
+  }
+  for (const p of SERVICE_PRODUCTS) {
+    if (have.has(p.handle)) continue
+    await createProductsWorkflow(container).run({
+      input: { products: [{
+        title: p.title, handle: p.handle, status: ProductStatus.PUBLISHED, shipping_profile_id: profile.id, sales_channels: [{ id: sc.id }],
+        options: [{ title: 'Type', values: ['Protection'] }], metadata: { brand: 'ritora', kind: 'service' },
+        variants: [{ title: 'Protection', sku: p.sku, manage_inventory: false, options: { Type: 'Protection' }, prices: [{ amount: p.price / 100, currency_code: 'eur' }] }],
+      }] },
+    })
+    log(`service product ${p.sku} created`)
   }
   await linkExistingVariants(container, itemIds)
   await attachPackImages(container)
