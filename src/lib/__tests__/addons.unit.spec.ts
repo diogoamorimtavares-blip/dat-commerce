@@ -12,9 +12,9 @@ const byId = (id: string) => offers.find(o => o.offer_id === id)!
 // post-purchase-only offers (presentation 'post_purchase') are one-time steps, covered in post-purchase.unit.spec.ts
 const sellable = offers.filter(o => o.presentation !== 'post_purchase')
 
-describe('Ritora sprint offers (relax / metabolism v5, routine v4 — 2026-12-06)', () => {
+describe('Ritora served offers (Formula 2: relax / metabolism / routine v6 — 2026-12-06)', () => {
   it('every tier of every offer renews every 28 days with the pack quantity (1/3/5); prices unchanged', () => {
-    expect(Object.fromEntries(sellable.map(o => [o.offer_id, o.version]))).toEqual({ 'ritora-relax': 5, 'ritora-metabolism': 5, 'ritora-routine': 4 })
+    expect(Object.fromEntries(sellable.map(o => [o.offer_id, o.version]))).toEqual({ 'ritora-relax': 6, 'ritora-metabolism': 6, 'ritora-routine': 6 }) // served = Formula 2 (2026-12-06)
     for (const o of sellable) {
       expect(validateOffer(o)).toEqual([])
       expect(o.tiers.find(t => t.is_default)!.tier_id).toBe('2+1')
@@ -32,9 +32,9 @@ describe('Ritora sprint offers (relax / metabolism v5, routine v4 — 2026-12-06
   })
   it('add-ons: complement = the OTHER product (13.60 first order, 24.99 per refill from v5 — owner 2026-12-06; compare 39.99), protection 4.95; Routine has protection only', () => {
     expect(byId('ritora-relax').addons!.map(a => [a.addon_id, a.sku, a.acquisition.price_minor, a.renewal?.price_minor, a.recurring_on_subscription])).toEqual([
-      ['complement-metabolism', 'RIT-METAB-POUCH-30', 1360, 2499, true], ['shipping-protection', SHIPPING_PROTECTION_SKU, 495, 495, true]])
+      ['complement-metabolism', 'RIT-METAB-POUCH-30-F2', 1360, 2499, true], ['shipping-protection', SHIPPING_PROTECTION_SKU, 495, 495, true]])
     expect(byId('ritora-metabolism').addons!.map(a => [a.addon_id, a.acquisition.price_minor, a.renewal?.price_minor])).toEqual([['complement-relax', 1360, 2499], ['shipping-protection', 495, 495]])
-    expect(byId('ritora-metabolism').addons!.map(a => [a.addon_id, a.sku])).toEqual([['complement-relax', 'RIT-RELAX-POUCH-30'], ['shipping-protection', SHIPPING_PROTECTION_SKU]])
+    expect(byId('ritora-metabolism').addons!.map(a => [a.addon_id, a.sku])).toEqual([['complement-relax', 'RIT-RELAX-POUCH-30-F2'], ['shipping-protection', SHIPPING_PROTECTION_SKU]])
     expect(byId('ritora-routine').addons!.map(a => a.addon_id)).toEqual(['shipping-protection'])
     expect(byId('ritora-relax').addons![0].acquisition.compare_at_minor).toBe(3999)
   })
@@ -71,8 +71,8 @@ describe('add-on resolution', () => {
     const r = relax.tiers.find(t => t.tier_id === '2+1')!.subscription!.renewal
     const lines = recurringLines(r, resolveAddons(relax, ['complement-metabolism', 'shipping-protection'], 'subscription'))
     expect(lines).toEqual([
-      { sku: 'RIT-RELAX-POUCH-30', qty: 3, renewal_price_minor: 6999, kind: 'pack' },
-      { sku: 'RIT-METAB-POUCH-30', qty: 1, renewal_price_minor: 2499, kind: 'addon', addon_id: 'complement-metabolism' },
+      { sku: 'RIT-RELAX-POUCH-30-F2', qty: 3, renewal_price_minor: 6999, kind: 'pack' },
+      { sku: 'RIT-METAB-POUCH-30-F2', qty: 1, renewal_price_minor: 2499, kind: 'addon', addon_id: 'complement-metabolism' },
       { sku: SHIPPING_PROTECTION_SKU, qty: 1, renewal_price_minor: 495, kind: 'addon', addon_id: 'shipping-protection' },
     ])
     expect(linesTotal(lines)).toBe(6999 + 2499 + 495); expect(unitsOf(lines)).toBe(4) // protection is not a pouch
@@ -80,7 +80,7 @@ describe('add-on resolution', () => {
   })
   it('routine pack splits per SKU, cent-exact', () => {
     const r = byId('ritora-routine').tiers.find(t => t.tier_id === '1x')!.subscription!.renewal
-    const p = packRenewalLines(r); expect(p.map(l => l.sku)).toEqual(['RIT-RELAX-POUCH-30', 'RIT-METAB-POUCH-30']); expect(linesTotal(p)).toBe(r.price_minor)
+    const p = packRenewalLines(r); expect(p.map(l => l.sku)).toEqual(['RIT-RELAX-POUCH-30-F2', 'RIT-METAB-POUCH-30-F2']); expect(linesTotal(p)).toBe(r.price_minor)
   })
   it('splitByWeight is exact', () => {
     for (const [t, w] of [[7853, [6999, 1360, 495]], [100, [1, 1, 1]], [0, [5, 5]]] as const) expect(splitByWeight(t, [...w]).reduce((a, b) => a + b, 0)).toBe(t)
@@ -102,7 +102,8 @@ describe('service lines + events', () => {
     const f = buildFulfilmentOrder({ id: 'order_1', display_id: 1, email: 'a@b.c', created_at: '2026-12-06T00:00:00Z', currency_code: 'eur', total: 63.54, shipping_total: 0,
       metadata: { dr: { display_id: 'RIT-1', offer: { purchase: 'subscription' } } }, shipping_address: { address_1: 'x', city: 'y', postal_code: '1', country_code: 'es' },
       items: [{ id: 'i1', variant_sku: 'RIT-RELAX-POUCH-30', quantity: 3, unit_price: 16.66 }, { id: 'i2', variant_sku: SHIPPING_PROTECTION_SKU, quantity: 1, unit_price: 4.95 }] })
-    expect(f.lines.map(l => l.sku)).toEqual(['RIT-RELAX-POUCH-30'])
+    // only Formula 2 is produced: an F1 line ships as the active F2 SKU, the sold SKU is kept as ordered_sku
+    expect(f.lines.map(l => [l.sku, l.ordered_sku])).toEqual([['RIT-RELAX-POUCH-30-F2', 'RIT-RELAX-POUCH-30']])
   })
   it('Klaviyo event carries every line and the recurring total', () => {
     const ev: any = buildKlaviyoEvent({ event_id: 'e', name: 'Order Placed', occurred_at: '2026-12-06T00:00:00Z', brand: 'ritora', market: 'es', locale: 'es-ES', customer: { id: 'c', email: 'a@b.c', marketing_consent: false },

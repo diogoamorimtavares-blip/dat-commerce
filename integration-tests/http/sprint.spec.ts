@@ -21,7 +21,8 @@ async function until<T>(fn: () => Promise<T>, ok: (v: T) => boolean, ms = 25_000
   while (!ok(v) && Date.now() < end) { await wait(200); v = await fn() }
   return v
 }
-const RELAX = 'RIT-RELAX-POUCH-30', METAB = 'RIT-METAB-POUCH-30', PROTECT = 'RIT-SHIP-PROTECT'
+// served offers are Formula 2 (v6): new sales use the -F2 SKUs; RELAX1 = the Formula 1 SKU of records sold before
+const RELAX = 'RIT-RELAX-POUCH-30-F2', METAB = 'RIT-METAB-POUCH-30-F2', PROTECT = 'RIT-SHIP-PROTECT', RELAX1 = 'RIT-RELAX-POUCH-30'
 
 medusaIntegrationTestRunner({
   inApp: true,
@@ -62,7 +63,7 @@ medusaIntegrationTestRunner({
       for (const [tier, units, now, renew] of [['1x', 1, 3299, 3799], ['2+1', 3, 4999, 6999], ['3+2', 5, 6799, 9999]] as const) {
         const s = await session({ tier_id: tier })
         const q = s.quote
-        expect(q.offer.version).toBe(5) // v5 (brand sprint): post-purchase list + complement refill 24.99; pack terms as v4
+        expect(q.offer.version).toBe(6) // v6 = Formula 2 SKUs; terms as v5 (post-purchase list + complement refill 24.99; pack terms as v4)
         expect(q.lines.filter((l: any) => l.kind === 'addon')).toEqual([]) // never pre-selected
         expect(q.total_now_minor).toBe(now)
         expect(q.next_payment).toMatchObject({ amount_minor: renew, cadence_days: 28, units, items: [{ sku: RELAX, qty: units, total_minor: renew, kind: 'pack' }] })
@@ -195,7 +196,7 @@ medusaIntegrationTestRunner({
       const legacy = await subSvc().createDrSubscriptions({
         brand: 'ritora', customer_id: '', offer_id: 'ritora-relax', market: 'es', locale: 'es-ES', currency: 'EUR', multi_user: true,
         shipping_address: addr, origin_order_id: `order_legacy_${randomUUID().slice(0, 6)}`, test: true,
-        email: `legacy+${randomUUID().slice(0, 6)}@example.com`, offer_version: 3, tier_id: '2+1', items: [{ sku: RELAX, qty: 3 }], renewal_price_minor: 6999, shipping_minor: 0,
+        email: `legacy+${randomUUID().slice(0, 6)}@example.com`, offer_version: 3, tier_id: '2+1', items: [{ sku: RELAX1, qty: 3 }], renewal_price_minor: 6999, shipping_minor: 0,
         cadence_days: 30, lines: null, renewal_index: 0, failed_attempts: 0, status: 'active', next_charge_at: addDays(new Date(), -1), payment_provider: 'manual_test', payment_method_ref: 'manual_test:ok:legacy', renewal_promotions: null,
       })
       await seedRitora(C()) // re-seed (the VPS deploy step) must not touch it
@@ -210,7 +211,7 @@ medusaIntegrationTestRunner({
       expect(Math.round((+new Date(after.next_charge_at) - +now) / 86_400_000)).toBe(30)
       // the portal shows the derived pack line (read only — the record still has no lines)
       const l = await api.get(`/store/dr/subscriptions/${legacy.id}/lines`, bff(legacy.email))
-      expect(l.data).toMatchObject({ lines: [{ sku: RELAX, qty: 3, renewal_price_minor: 6999, kind: 'pack' }], next_payment_minor: 6999, cadence_days: 30 })
+      expect(l.data).toMatchObject({ lines: [{ sku: RELAX1, qty: 3, renewal_price_minor: 6999, kind: 'pack' }], next_payment_minor: 6999, cadence_days: 30 })
       expect((await sub(legacy.id)).lines).toBeNull()
     })
 

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { ContainerRegistrationKeys, Modules, ProductStatus } from '@medusajs/framework/utils'
 import {
-  createApiKeysWorkflow, createInventoryItemsWorkflow, createInventoryLevelsWorkflow, createProductsWorkflow, createRegionsWorkflow, createSalesChannelsWorkflow,
+  createApiKeysWorkflow, createInventoryItemsWorkflow, createProductVariantsWorkflow, updateProductOptionsWorkflow, createInventoryLevelsWorkflow, createProductsWorkflow, createRegionsWorkflow, createSalesChannelsWorkflow,
   createShippingOptionsWorkflow, createShippingProfilesWorkflow, createStockLocationsWorkflow,
   createTaxRegionsWorkflow, linkSalesChannelsToApiKeyWorkflow, linkSalesChannelsToStockLocationWorkflow,
   updateStoresWorkflow,
@@ -10,6 +10,7 @@ import {
 import { validateOffer, type OfferVersion } from '../../contracts/offer'
 import { validateFunnel, type FunnelVersion } from '../../contracts/funnel'
 import { CATALOGUE_TITLES } from '../../contracts/naming'
+import { FORMULA_SKUS } from '../../contracts/offer'
 import { BRANDS, vatRate } from './brand'
 import { needsImages, packImages } from './product-images'
 
@@ -22,8 +23,9 @@ export function loadFunnels(): FunnelVersion[] {
 
 export function loadOffers(): OfferVersion[] {
   const file = path.join(process.cwd(), 'contracts', 'provisional-offers.json')
-  const { offers } = JSON.parse(readFileSync(file, 'utf8')) as { offers: OfferVersion[] }
-  return offers
+  // `offers` = the served (Formula 2) versions; `formula1_offers` = the Formula 1 versions (served when F2 is switched off)
+  const { offers, formula1_offers } = JSON.parse(readFileSync(file, 'utf8')) as { offers: OfferVersion[]; formula1_offers?: OfferVersion[] }
+  return [...offers, ...(formula1_offers ?? [])]
 }
 
 /** Pack shots (pack-hero = 1 pouch, multipack = 5 pouches), brand-hosted — never a Shopify CDN (src/lib/product-images.ts). */
@@ -58,6 +60,17 @@ export async function attachPackImages(container: any) {
 const PRODUCTS = [
   { handle: 'ritora-relax', title: CATALOGUE_TITLES['ritora-relax'].title, sku: 'RIT-RELAX-POUCH-30', format: 'gummy', servings: 30, price: 3999 },
   { handle: 'ritora-metabolism', title: CATALOGUE_TITLES['ritora-metabolism'].title, sku: 'RIT-METAB-POUCH-30', format: 'gummy', servings: 30, price: 3999 },
+]
+
+/**
+ * Formula 2 variants (2026-12-06): a second variant on the SAME product (title unchanged), own SKU + inventory item, same
+ * price. metadata.formula_generation = 2 (the Formula 1 variant gets 1). Which one is SOLD is the offer version served
+ * (src/lib/formula.ts, RITORA_F2_ACTIVE, default both on); F1 variants stay for existing orders / subscriptions.
+ */
+export const F2_OPTION_VALUE = 'Pouch 30 · Formula 2'
+const F2_VARIANTS = [
+  { handle: 'ritora-relax', title: CATALOGUE_TITLES['ritora-relax'].title, sku: FORMULA_SKUS.relax[2], f1: FORMULA_SKUS.relax[1], price: 3999 },
+  { handle: 'ritora-metabolism', title: CATALOGUE_TITLES['ritora-metabolism'].title, sku: FORMULA_SKUS.metabolism[2], f1: FORMULA_SKUS.metabolism[1], price: 3999 },
 ]
 
 /** Service products (2026-12-06): real variants priced on the order, NOT inventory-managed and never shipped to Supply
@@ -109,7 +122,7 @@ export function initialStockQuantity(raw = process.env.RITORA_INITIAL_STOCK): nu
 export async function ensureRitoraInventory(container: any, locationId: string, qty = initialStockQuantity()): Promise<Record<string, string>> {
   const inventory = container.resolve(Modules.INVENTORY)
   const ids: Record<string, string> = {}
-  for (const p of PRODUCTS) {
+  for (const p of [...PRODUCTS, ...F2_VARIANTS]) {
     let [item] = await inventory.listInventoryItems({ sku: p.sku })
     if (!item) {
       ;[item] = (await createInventoryItemsWorkflow(container).run({
@@ -123,6 +136,37 @@ export async function ensureRitoraInventory(container: any, locationId: string, 
     ids[p.sku] = item.id
   }
   return ids
+}
+
+/** Idempotent: adds the Formula 2 variant (option value, SKU, price, inventory link, metadata) to each product that lacks it,
+ *  and stamps formula_generation on the existing variants. Never touches a price, SKU or stock level that exists. */
+export async function ensureFormula2Variants(container: any, itemIds: Record<string, string>) {
+  const prod = container.resolve(Modules.PRODUCT)
+  for (const f of F2_VARIANTS) {
+    const [p] = await prod.listProducts({ handle: f.handle }, { relations: ['options', 'options.values', 'variants'] })
+    if (!p) continue
+    for (const v of p.variants ?? []) {
+      const gen = v.sku === f.sku ? 2 : v.sku === f.f1 ? 1 : null
+      if (gen && v.metadata?.formula_generation !== gen) await prod.updateProductVariants(v.id, { metadata: { ...(v.metadata ?? {}), formula_generation: gen } })
+    }
+    if ((p.variants ?? []).some((v: any) => v.sku === f.sku)) continue
+    const opt = (p.options ?? []).find((o: any) => o.title === 'Pack')
+    if (!opt) throw new Error(`product ${f.handle} has no Pack option`)
+    // the option value must exist on the option AND be in this product's allowed subset (Medusa 2.23 product↔option pivot)
+    const [full] = await prod.listProductOptions({ id: opt.id }, { relations: ['values'] })
+    let value = (full?.values ?? []).find((v: any) => v.value === F2_OPTION_VALUE)
+    if (!value) {
+      await updateProductOptionsWorkflow(container).run({ input: { selector: { id: opt.id }, update: { values: [...(full?.values ?? []).map((v: any) => v.value), F2_OPTION_VALUE] } } })
+      value = ((await prod.listProductOptions({ id: opt.id }, { relations: ['values'] }))[0]?.values ?? []).find((v: any) => v.value === F2_OPTION_VALUE)
+    }
+    if (!(opt.values ?? []).some((v: any) => v.value === F2_OPTION_VALUE)) await prod.updateProductOptionValuesOnProduct({ product_id: p.id, product_option_id: opt.id, add: [value.id] })
+    await createProductVariantsWorkflow(container).run({ input: { product_variants: [{
+      product_id: p.id, title: F2_OPTION_VALUE, sku: f.sku, manage_inventory: true, allow_backorder: false, options: { Pack: F2_OPTION_VALUE },
+      metadata: { formula_generation: 2 }, prices: [{ amount: f.price / 100, currency_code: 'eur' }],
+      inventory_items: [{ inventory_item_id: itemIds[f.sku], required_quantity: 1 }],
+    }] } as any })
+    log(`Formula 2 variant ${f.sku} added to ${f.handle}`)
+  }
 }
 
 /** Existing variants (seeded before inventory tracking): manage_inventory true + link to the SKU's item, if not already linked. */
@@ -266,6 +310,7 @@ export async function seedRitora(container: any) {
     log(`service product ${p.sku} created`)
   }
   await ensureCatalogueTitles(container)
+  await ensureFormula2Variants(container, itemIds)
   await linkExistingVariants(container, itemIds)
   await attachPackImages(container)
   await ensureTaxInclusivePrices(container)

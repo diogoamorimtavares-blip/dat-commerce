@@ -16,6 +16,8 @@ export interface SubscriptionLine {
   addon_id?: string
   /** API output only (never stored): customer-facing localized name (contracts/naming.ts lineTitle). */
   title?: string
+  /** API output only: the formula this line's SKU ships (pouch lines). A subscription keeps the SKU it was sold with. */
+  formula_generation?: import('./offer').FormulaGeneration
 }
 
 /** An add-on the customer can add to an active subscription from the portal (from the next renewal). */

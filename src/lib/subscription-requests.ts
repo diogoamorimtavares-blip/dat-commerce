@@ -12,10 +12,11 @@
  */
 import type { CancelReason, SubscriptionCommand } from '../../contracts/subscription'
 import {
-  CANCELLATION_REASONS, DEFAULT_RETENTION_CONFIG, PRODUCT_SKUS, QUANTITY_OPTIONS, SUBSCRIPTION_REQUEST_TYPES,
+  CANCELLATION_REASONS, DEFAULT_RETENTION_CONFIG, QUANTITY_OPTIONS, SUBSCRIPTION_REQUEST_TYPES,
   type CancellationReason, type ProductKey, type RetentionAlternative, type RetentionConfig, type SubscriptionRequestPayload, type SubscriptionRequestType,
 } from '../../contracts/subscription-requests'
 import { DEFAULT_BRAND } from './brand'
+import { FORMULA_SKUS, formulaOfSku } from '../../contracts/offer'
 import { DrError, addDays } from './offers'
 import { stripeClient } from './payments/gateway'
 import { runCommand, toDto } from './subscriptions'
@@ -38,7 +39,12 @@ function linesOf(sub: any): Line[] {
 }
 const packLines = (sub: any) => linesOf(sub).filter(l => (l.kind ?? 'pack') === 'pack')
 export function productOfSku(sku: string): ProductKey | null {
-  return (Object.keys(PRODUCT_SKUS) as ProductKey[]).find(k => PRODUCT_SKUS[k] === sku) ?? null
+  return formulaOfSku(sku)?.product ?? null
+}
+/** The product's SKU in the formula generation of the subscription's pack (F1 subscriptions stay F1). */
+export function skuFor(product: ProductKey, sub: any): string {
+  const gen = packLines(sub).map(l => formulaOfSku(l.sku)?.generation).find(Boolean) ?? 1
+  return FORMULA_SKUS[product][gen]
 }
 /** The single product of the pack, or null for a mixed pack (e.g. the routine). */
 export function packProduct(sub: any): ProductKey | null {
@@ -46,7 +52,7 @@ export function packProduct(sub: any): ProductKey | null {
   return skus.length === 1 ? productOfSku(skus[0]) : null
 }
 export const packQty = (sub: any) => packLines(sub).reduce((n, l) => n + l.qty, 0)
-const hasAddonProduct = (sub: any, p: ProductKey) => linesOf(sub).some(l => l.kind === 'addon' && l.sku === PRODUCT_SKUS[p])
+const hasAddonProduct = (sub: any, p: ProductKey) => linesOf(sub).some(l => l.kind === 'addon' && productOfSku(l.sku) === p)
 const hasProtection = (sub: any) => linesOf(sub).some(l => l.kind === 'protection' || l.addon_id === 'shipping-protection' || l.sku === 'RIT-SHIP-PROTECT')
 
 /** Real renewal price for a pack of `qty` × `sku`, from the published offers (latest non-retired version). */
@@ -127,7 +133,7 @@ export function retentionAlternatives(sub: any, reason: CancellationReason, cfg:
   for (const id of ids) {
     if (id === 'one_pouch') {
       if (!product || qty <= 1) continue
-      out.push({ alternative_id: id, request: { type: 'change_quantity', payload: { quantity: 1 } }, renewal_price_minor: renewalPriceFor(offers, PRODUCT_SKUS[product], 1) })
+      out.push({ alternative_id: id, request: { type: 'change_quantity', payload: { quantity: 1 } }, renewal_price_minor: renewalPriceFor(offers, skuFor(product, sub), 1) })
     } else if (id === 'pause_price_hold') {
       if (sub.status !== 'active') continue
       out.push({ alternative_id: id, request: { type: 'pause', payload: { days: cfg.pause_days_options[cfg.pause_days_options.length - 1] } }, options_days: [...cfg.pause_days_options], price_hold_days: cfg.price_hold_days })
@@ -137,7 +143,7 @@ export function retentionAlternatives(sub: any, reason: CancellationReason, cfg:
     } else if (id === 'smaller_pack') {
       const smaller = [...QUANTITY_OPTIONS].reverse().find(q => q < qty)
       if (!smaller || !product) continue
-      out.push({ alternative_id: id, request: { type: 'change_quantity', payload: { quantity: smaller } }, renewal_price_minor: renewalPriceFor(offers, PRODUCT_SKUS[product], smaller) })
+      out.push({ alternative_id: id, request: { type: 'change_quantity', payload: { quantity: smaller } }, renewal_price_minor: renewalPriceFor(offers, skuFor(product, sub), smaller) })
     } else if (id === 'discount') {
       if (!cfg.discount.enabled) continue
       out.push({ alternative_id: id, request: { type: 'retention_discount', payload: { discount_percent: cfg.discount.percent, cycles: cfg.discount.cycles } }, discount_percent: cfg.discount.percent, cycles: cfg.discount.cycles, guarantee_unchanged: true })
@@ -151,7 +157,7 @@ export function retentionAlternatives(sub: any, reason: CancellationReason, cfg:
     } else if (id === 'swap_product') {
       if (!product) continue
       const other: ProductKey = product === 'relax' ? 'metabolism' : 'relax'
-      out.push({ alternative_id: id, request: { type: 'swap_product', payload: { product: other } }, renewal_price_minor: renewalPriceFor(offers, PRODUCT_SKUS[other], qty) })
+      out.push({ alternative_id: id, request: { type: 'swap_product', payload: { product: other } }, renewal_price_minor: renewalPriceFor(offers, skuFor(other, sub), qty) })
     } else if (id === 'pause') {
       if (sub.status !== 'active') continue
       out.push({ alternative_id: id, request: { type: 'pause', payload: { days: cfg.pause_days_options[0] } }, options_days: [...cfg.pause_days_options] })
@@ -355,8 +361,8 @@ export function commandFor(r: { type: SubscriptionRequestType; payload: Subscrip
     case 'delay_next': return { type: 'reschedule', next_charge_at: addDays(new Date(sub.next_charge_at ?? now), p.days!).toISOString() }
     case 'pause': return { type: 'pause', until: addDays(now, p.days!).toISOString() }
     case 'change_frequency': return { type: 'change_cadence', cadence_days: p.cadence_days! }
-    case 'change_quantity': return { type: 'swap', items: [{ sku: PRODUCT_SKUS[packProduct(sub)!], qty: p.quantity! }] }
-    case 'swap_product': return { type: 'swap', items: [{ sku: PRODUCT_SKUS[p.product!], qty: packQty(sub) }] }
+    case 'change_quantity': return { type: 'swap', items: [{ sku: skuFor(packProduct(sub)!, sub), qty: p.quantity! }] }
+    case 'swap_product': return { type: 'swap', items: [{ sku: skuFor(p.product!, sub), qty: packQty(sub) }] }
     case 'cancel': return { type: 'cancel', reason: CANCEL_REASON_MAP[(r.reason ?? 'other') as CancellationReason] ?? 'other', comment: r.comment ?? undefined }
     default: return null
   }

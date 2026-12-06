@@ -1,6 +1,7 @@
 import { FULFILMENT_SCHEMA, type FulfilmentOrder } from '../../../contracts/fulfilment'
 import { DEFAULT_BRAND, brandDisplayId, getBrand } from '../brand'
 import { SERVICE_SKUS } from '../../../contracts/offer'
+import { activeSku } from '../formula'
 
 const minor = (v: unknown) => Math.round(Number(v ?? 0) * 100)
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : new Date(0).toISOString())
@@ -14,7 +15,8 @@ export function buildFulfilmentOrder(o: any): FulfilmentOrder {
   // service lines (shipping protection) are paid on the order but are not goods: never sent to the warehouse
   const lines = (o.items ?? []).filter((i: any) => !SERVICE_SKUS.includes(i.variant_sku ?? i.metadata?.sku)).map((i: any) => ({
     external_line_id: String(i.id ?? `${i.variant_sku}:${i.unit_price}`),
-    sku: i.variant_sku, title: i.title ?? i.product_title ?? undefined,
+    // only the active formula is produced: an F1 line ships as the product's active SKU (ordered_sku keeps what was sold)
+    sku: activeSku(i.variant_sku), ...(activeSku(i.variant_sku) !== i.variant_sku ? { ordered_sku: i.variant_sku } : {}), title: i.title ?? i.product_title ?? undefined,
     qty: Number(i.quantity), unit_minor: minor(i.unit_price), is_gift: !!i.metadata?.is_gift || Number(i.unit_price) === 0,
   }))
   const sub = d.offer?.purchase === 'subscription' || d.is_renewal

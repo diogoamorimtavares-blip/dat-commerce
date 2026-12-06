@@ -5,7 +5,8 @@ import {
   createCustomersWorkflow, createPaymentCollectionForCartWorkflow, createPaymentSessionsWorkflow,
   deleteLineItemsWorkflow, updateCartWorkflow, updateOrderWorkflow,
 } from '@medusajs/medusa/core-flows'
-import { SERVICE_SKUS, isPostPurchaseOnly, type OfferBonus, type OfferVersion } from '../../contracts/offer'
+import { SERVICE_SKUS, formulaGenerationOf, isPostPurchaseOnly, type OfferBonus, type OfferVersion } from '../../contracts/offer'
+import { activeF2Products, isServable, lineFormula, servedOffer } from './formula'
 import type {
   Address, CheckoutPresentation, CheckoutSessionState, CompleteResponse, CreateSessionRequest, CreateSessionResponse, GetSessionResponse, InitPaymentRequest, InitPaymentResponse, Quote, QuoteLine, UpdateSessionRequest, UpdateSessionResponse,
 } from '../../contracts/store-api'
@@ -67,7 +68,9 @@ const q = (c: any) => c.resolve(ContainerRegistrationKeys.QUERY)
 export async function getOffer(container: any, offer_id: string, version?: number): Promise<OfferVersion> {
   const svc: any = container.resolve('dr_offer')
   const recs = await svc.listOfferVersionRecords({ offer_id })
-  return pickOfferVersion(recs, offer_id, version)
+  const active = activeF2Products()
+  // current version = the latest one the Formula 2 switch allows; an exact version (snapshot) always resolves
+  return servedOffer(pickOfferVersion(recs, offer_id, version, version === undefined ? o => isServable(o, active) : undefined), active)
 }
 
 /** Current offers. The public list (store) leaves out post-purchase-only offers; the admin list (`includePostPurchase`) has all. */
@@ -75,7 +78,8 @@ export async function listOffers(container: any, market?: string, opts: { includ
   const svc: any = container.resolve('dr_offer')
   const recs = await svc.listOfferVersionRecords({ brand: DEFAULT_BRAND })
   const ids = [...new Set<string>(recs.map((r: any) => r.offer_id))]
-  return ids.map(id => pickOfferVersion(recs, id)).filter(o => (!market || o.markets.includes(market as any)) && (opts.includePostPurchase || !isPostPurchaseOnly(o)))
+  const active = activeF2Products()
+  return ids.map(id => servedOffer(pickOfferVersion(recs, id, undefined, o => isServable(o, active)), active)).filter(o => (!market || o.markets.includes(market as any)) && (opts.includePostPurchase || !isPostPurchaseOnly(o)))
 }
 
 async function variantIdsBySku(container: any, skus: string[]): Promise<Record<string, string>> {
@@ -136,7 +140,7 @@ export const giftLine = (b: OfferBonus, locale: NameLocale = 'en'): QuoteLine =>
 
 /** Recurring lines → next_payment items (customer-facing localized names; Medusa titles only as a fallback). */
 export const nextPaymentItems = (rec: SubscriptionLine[], titles: Record<string, string>, locale: NameLocale = 'en') =>
-  rec.map(l => ({ sku: l.sku, qty: l.qty, title: lineTitle(l, locale, titles[l.sku]), unit_minor: Math.round(l.renewal_price_minor / l.qty), total_minor: l.renewal_price_minor, kind: l.kind, ...(l.addon_id ? { addon_id: l.addon_id } : {}) }))
+  rec.map(l => ({ sku: l.sku, qty: l.qty, title: lineTitle(l, locale, titles[l.sku]), ...lineFormula(l.sku), unit_minor: Math.round(l.renewal_price_minor / l.qty), total_minor: l.renewal_price_minor, kind: l.kind, ...(l.addon_id ? { addon_id: l.addon_id } : {}) }))
 
 /**
  * The quote. `hold`: 'check' (default) releases a lapsed hold and re-prices from the current offer version; 'slide' also
@@ -152,7 +156,7 @@ export async function buildQuote(container: any, cartId: string, hold: 'check' |
   const titles: Record<string, string> = {}
   for (const it of cart.items ?? []) titles[it.variant_sku ?? it.metadata?.sku] = it.product_title ?? it.title
   const loc = nameLocale(dr.locale, dr.market)
-  const qlines: QuoteLine[] = lines.map(l => ({ sku: l.sku, title: lineTitle(l, loc, titles[l.sku]), qty: l.qty, unit_minor: l.unit_minor, total_minor: l.qty * l.unit_minor, is_gift: false, kind: l.kind,
+  const qlines: QuoteLine[] = lines.map(l => ({ sku: l.sku, title: lineTitle(l, loc, titles[l.sku]), ...lineFormula(l.sku), qty: l.qty, unit_minor: l.unit_minor, total_minor: l.qty * l.unit_minor, is_gift: false, kind: l.kind,
     ...(l.addon_id ? { addon_id: l.addon_id } : {}), ...(l.compare_at_minor ? { compare_at_minor: l.compare_at_minor } : {}), recurring: l.recurring }))
   qlines.push(...gifts.map(b => giftLine(b, loc)))
   const subtotal = qlines.reduce((n, l) => n + l.total_minor, 0)
@@ -176,7 +180,7 @@ export async function buildQuote(container: any, cartId: string, hold: 'check' |
     currency: 'EUR', lines: qlines, subtotal_minor: subtotal, discount_minor: promos.discount_minor, shipping_minor,
     promo_code: dr.promo_code ?? null, promotions: promos.quote,
     tax_included_minor: vatIncluded(total, vatRate(dr.market)), total_now_minor: total,
-    offer: { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase, ...titleOf(dr.offer_id, loc) },
+    offer: { offer_id: dr.offer_id, version: dr.offer_version, tier_id: dr.tier_id, purchase: dr.purchase, formula_generation: formulaGenerationOf(offer), ...titleOf(dr.offer_id, loc) },
     next_payment, consent_text_key: dr.purchase === 'subscription' ? `consent.subscription.${dr.market}` : '',
     shipping_options: await shippingChoices(container, cartId, shipping_minor),
     reservation: live ? { expires_at: dr.hold!.expires_at } : null,
@@ -330,6 +334,7 @@ export async function createSession(container: any, req: CreateSessionRequest, s
   const offer = await getOffer(container, req.offer_id, req.offer_version)
   if (!offer.markets.includes(req.market)) throw new DrError('market_unavailable', `${req.offer_id} not sold in ${req.market}`)
   if (isPostPurchaseOnly(offer)) throw new DrError('offer_not_sellable', `${req.offer_id} is sold only as a post-purchase step`, 422)
+  if (!isServable(offer)) throw new DrError('formula_not_active', `${req.offer_id}@${offer.version} is Formula ${formulaGenerationOf(offer)}, not switched on (RITORA_F2_ACTIVE)`, 422)
   let funnel: any = null
   if (req.funnel_id) {
     funnel = await getFunnel(container, req.funnel_id)
@@ -605,7 +610,7 @@ export async function finalizeOrder(container: any, orderId: string, idempotency
       next_payment_disclosed: terms.renewal ? { amount_minor: firstRenewal!.amount_minor, cadence_days: terms.renewal.cadence_days, ...(firstRenewal!.promo_minor ? { discount_minor: firstRenewal!.promo_minor } : {}) } : null,
       discount_minor: orderDiscount, promo_code: dr.promo_code ?? null,
       promotions: promos.applied.map(a => ({ code: a.code, promotion_id: a.promotion_id, label: a.label, automatic: a.automatic, discount_minor: a.discount_minor, applies_to_renewals: !!a.renewal, renewal_cycles: a.renewal?.cycles ?? null })),
-      addon_ids: addons.map(a => a.addon_id), presentation: dr.presentation ?? 'clean',
+      addon_ids: addons.map(a => a.addon_id), presentation: dr.presentation ?? 'clean', formula_generation: formulaGenerationOf(offer),
       bonuses: gifts.map(b => ({ bonus_id: b.bonus_id, kind: b.kind })),
       recurring_lines: recurring, recurring_total_minor: recurringTotal, cadence_days: terms.renewal?.cadence_days ?? null,
     }

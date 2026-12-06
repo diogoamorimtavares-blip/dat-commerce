@@ -178,7 +178,9 @@ medusaIntegrationTestRunner({
       // the payments ledger recorded the (manual_test) charge with its fee → provider fee, so the PSP fee is not an estimate
       expect(cr.cost_estimate_items).toContain('shipping_cost_by_units:default')
       expect(cr.cost_estimate_items).not.toContain('payment_fee')
-      expect(cr.cost_estimate_items).not.toContain('cogs_per_unit')
+      // the order sold Formula 2 pouches: their COGS is an estimate until Finance states the F2 cost (F1 stays owner-confirmed)
+      expect(cr.cost_estimate_items).toContain('cogs_per_unit:RIT-RELAX-POUCH-30-F2')
+      expect(cr.cost_estimate_items).not.toContain('cogs_per_unit:*default')
       const cfg = (await api.get('/reporting/v1/costs/config', auth())).data.data
       expect(cfg.find((r: any) => r.component === 'cogs_per_unit' && r.key === 'RIT-RELAX-POUCH-30')).toMatchObject({ value_minor: 200, placeholder: true, item_status: 'confirmed', is_estimate: false, item_basis: 'owner_stated', item_as_of: '2026-12-05' })
       expect(cfg.find((r: any) => r.component === 'payment_fee' && r.key === 'stripe')).toMatchObject({ pct: 0.015, value_minor: 25, item_status: 'estimate', item_basis: 'published_rate', item_url: 'https://stripe.com/ie/pricing' })

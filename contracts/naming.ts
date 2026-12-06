@@ -17,6 +17,9 @@ export const NAME_LOCALES: readonly NameLocale[] = ['en', 'es', 'fr'] as const
 export const PRODUCT_NAMES: Record<string, { number: string; name: string; full: string; short: string }> = {
   'RIT-RELAX-POUCH-30': { number: '01', name: 'Vesper', full: 'Ritora [01] Vesper', short: '[01] Vesper' },
   'RIT-METAB-POUCH-30': { number: '02', name: 'Baseline', full: 'Ritora [02] Baseline', short: '[02] Baseline' },
+  // Formula 2 SKUs (2026-12-06): same products, same names — no ingredient trademarks in titles
+  'RIT-RELAX-POUCH-30-F2': { number: '01', name: 'Vesper', full: 'Ritora [01] Vesper', short: '[01] Vesper' },
+  'RIT-METAB-POUCH-30-F2': { number: '02', name: 'Baseline', full: 'Ritora [02] Baseline', short: '[02] Baseline' },
 }
 
 /** Medusa product handle → its pouch SKU (handles are identity and never change). */

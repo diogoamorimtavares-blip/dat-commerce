@@ -23,7 +23,9 @@ export interface FulfilmentAddress {
 
 export interface FulfilmentLine {
   external_line_id: string         // Medusa line item id (stable across re-sends)
-  sku: string                      // = Supply channel_sku_map.external_sku → warehouse_skus.sku
+  sku: string                      // = Supply channel_sku_map.external_sku → warehouse_skus.sku — the pouch that SHIPS: the product's active formula SKU
+  /** Set when the order line was sold under another formula SKU (e.g. an F1 subscription renewing after Formula 2 went live). */
+  ordered_sku?: string
   title?: string
   qty: number
   unit_minor: number

@@ -18,6 +18,7 @@ import { DrError, addDays, allocateLines, vatIncluded } from './offers'
 import { renewalCharge, type RenewalPromotion } from './promotions'
 import { vatRate } from './brand'
 import { lineTitle, nameLocale, offerTitle } from '../../contracts/naming'
+import { activeSku, addonInActiveGeneration, lineFormula } from './formula'
 
 const svc = (c: any): any => c.resolve('dr_subscription')
 export const DUNNING_CANCEL_AFTER_DAYS = 14
@@ -64,7 +65,7 @@ function pickAddress(a: any): Address {
 /** Lines with their customer-facing localized names (output only — the stored record never carries titles). */
 export function titledLines(s: any, lines: SubscriptionLine[] = subscriptionLines(s)): SubscriptionLine[] {
   const loc = nameLocale(s?.locale, s?.market)
-  return lines.map(l => ({ ...l, title: lineTitle(l, loc) }))
+  return lines.map(l => ({ ...l, title: lineTitle(l, loc), ...lineFormula(l.sku) }))
 }
 
 export function toDto(s: any) {
@@ -249,7 +250,7 @@ export async function availableAddons(container: any, sub: any): Promise<Availab
   const own = recs.find((r: any) => r.version === sub.offer_version)?.data as OfferVersion | undefined
   const offer: OfferVersion | undefined = own?.addons?.length ? own : live[0]?.data
   const have = new Set(subscriptionLines(sub).map(l => l.addon_id).filter(Boolean))
-  return (offer?.addons ?? []).filter(a => a.recurring_on_subscription && a.renewal && !have.has(a.addon_id))
+  return (offer?.addons ?? []).filter(a => a.recurring_on_subscription && a.renewal && !have.has(a.addon_id)).map(a => addonInActiveGeneration(a))
     .map(a => ({ addon_id: a.addon_id, kind: a.kind, sku: a.sku, qty: a.qty, renewal_price_minor: a.renewal!.price_minor, title: lineTitle({ ...a, kind: a.kind === 'protection' ? 'protection' : 'addon' }, nameLocale(sub.locale, sub.market)) }))
 }
 
@@ -455,9 +456,12 @@ export async function createRenewalOrder(container: any, sub: any, idx: number, 
   // Every recurring line (pack + add-ons) at its renewal price; a renewal discount (save offer / promotion) is spread over the
   // lines in proportion to their price, cent-exact. Post-purchase orders pass no lines (items only).
   const subLines: SubscriptionLine[] = metaExtra.post_purchase ? [] : subscriptionLines(sub)
-  const lines: { sku: string; qty: number; unit_minor: number; kind: 'pack' | 'addon'; addon_id?: string }[] = subLines.length
+  const sold: { sku: string; qty: number; unit_minor: number; kind: 'pack' | 'addon'; addon_id?: string }[] = subLines.length
     ? subLines.flatMap((sl, i) => allocateLines([{ sku: sl.sku, qty: sl.qty }], splitByWeight(goodsMinor, subLines.map(x => x.renewal_price_minor))[i]).map(l => ({ ...l, kind: sl.kind, ...(sl.addon_id ? { addon_id: sl.addon_id } : {}) })))
     : allocateLines(sub.items, goodsMinor).map(l => ({ ...l, kind: 'pack' as const }))
+  // The record keeps the SKU it was sold with; the ORDER carries the pouch that is produced now (Formula 2 when switched on),
+  // so stock is drawn from, and the warehouse ships, the active formula. ordered_sku keeps the subscription's SKU.
+  const lines = sold.map(l => (activeSku(l.sku) === l.sku ? l : { ...l, sku: activeSku(l.sku), ordered_sku: l.sku }))
   const { data: variants } = await query.graph({ entity: 'variant', fields: ['id', 'sku', 'title', 'product.title'], filters: { sku: [...new Set(lines.map(l => l.sku))] } })
   const vm = Object.fromEntries(variants.map((v: any) => [v.sku, v]))
   const loc = nameLocale(sub.locale, sub.market)
@@ -469,7 +473,7 @@ export async function createRenewalOrder(container: any, sub: any, idx: number, 
       region_id: region.id, sales_channel_id: sc.id, currency_code: 'eur', email: sub.email, customer_id: sub.customer_id || undefined, status: 'pending',
       shipping_address: addr, billing_address: addr,
       items: lines.map(l => ({ variant_id: vm[l.sku].id, title: titleOf(l), variant_sku: l.sku, quantity: l.qty, unit_price: l.unit_minor / 100, is_tax_inclusive: true, requires_shipping: !SERVICE_SKUS.includes(l.sku),
-        metadata: { sku: l.sku, kind: l.kind, recurring: !metaExtra.post_purchase, ...(l.addon_id ? { addon_id: l.addon_id } : {}) } })),
+        metadata: { sku: l.sku, kind: l.kind, recurring: !metaExtra.post_purchase, ...(l.addon_id ? { addon_id: l.addon_id } : {}), ...((l as any).ordered_sku ? { ordered_sku: (l as any).ordered_sku } : {}) } })),
       shipping_methods: [{ name: sub.shipping_minor ? 'Standard shipping' : 'Free shipping', amount: sub.shipping_minor / 100, is_tax_inclusive: true }],
       metadata: {},
     } as any,

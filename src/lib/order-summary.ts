@@ -5,6 +5,7 @@ import { vatRate } from './brand'
 import { stepsForOrderMeta } from './post-purchase'
 import { linesTotal, subscriptionLines } from './addons'
 import { titledLines } from './subscriptions'
+import { lineFormula } from './formula'
 import { lineTitle, nameLocale, offerTitle, type NameLocale } from '../../contracts/naming'
 
 const minor = (v: unknown) => Math.round(Number(v ?? 0) * 100)
@@ -24,7 +25,7 @@ function linesOf(order: any, locale: NameLocale): OrderSummaryLine[] {
     const unit = minor(i.unit_price)
     const qty = Number(i.quantity)
     const sku = i.variant_sku ?? i.metadata?.sku ?? ''
-    return { sku, title: lineTitle({ sku, qty, kind: i.metadata?.kind, addon_id: i.metadata?.addon_id }, locale, i.title ?? i.product_title ?? ''), qty, unit_minor: unit, total_minor: unit * qty,
+    return { sku, title: lineTitle({ sku, qty, kind: i.metadata?.kind, addon_id: i.metadata?.addon_id }, locale, i.title ?? i.product_title ?? ''), ...lineFormula(sku), qty, unit_minor: unit, total_minor: unit * qty,
       ...(i.metadata?.kind ? { kind: i.metadata.kind } : {}), ...(i.metadata?.addon_id ? { addon_id: i.metadata.addon_id } : {}), ...(i.metadata?.recurring !== undefined ? { recurring: !!i.metadata.recurring } : {}) }
   })
 }
@@ -76,7 +77,7 @@ export async function orderSummary(container: any, ref: string, now = new Date()
     email_masked: maskEmail(o.email), lines,
     subtotal_minor: lines.reduce((n, l) => n + l.total_minor, 0), shipping_minor: minor(o.shipping_total), discount_minor: minor(o.discount_total),
     total_minor: total, tax_included_minor: vatIncluded(total, vatRate(dr.market)),
-    offer: { offer_id: dr.offer?.offer_id, version: dr.offer?.version, tier_id: dr.offer?.tier_id, purchase: dr.offer?.purchase, ...(offerTitle(dr.offer?.offer_id, loc) ? { title: offerTitle(dr.offer?.offer_id, loc)! } : {}) },
+    offer: { offer_id: dr.offer?.offer_id, version: dr.offer?.version, tier_id: dr.offer?.tier_id, purchase: dr.offer?.purchase, formula_generation: dr.formula_generation ?? dr.offer?.snapshot?.formula_generation ?? 1, ...(offerTitle(dr.offer?.offer_id, loc) ? { title: offerTitle(dr.offer?.offer_id, loc)! } : {}) },
     ...(dr.funnel_id ? { funnel_id: dr.funnel_id } : {}),
     shipping_address: { first_name: a.first_name ?? '', last_name: a.last_name ?? '', address_1: a.address_1 ?? '', ...(a.address_2 ? { address_2: a.address_2 } : {}), postal_code: a.postal_code ?? '', city: a.city ?? '', ...(a.province ? { province: a.province } : {}), country_code: String(a.country_code ?? '').toLowerCase() },
     subscription, post_purchase_orders: children, ...(dr.bonuses?.length ? { bonuses: dr.bonuses } : {}),

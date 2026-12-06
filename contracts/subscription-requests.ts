@@ -45,6 +45,8 @@ export const CANCELLATION_REASONS: readonly CancellationReason[] = [
 export const SPEC_REASON_ORDER: readonly CancellationReason[] = ['too_much_product', 'too_expensive', 'travelling', 'not_noticed', 'try_other', 'moving', 'still_cancel'] as const
 
 export type ProductKey = 'relax' | 'metabolism'
+/** Formula 1 SKUs (kept for compatibility). A request is applied in the formula of the subscription's own pack
+ *  (contracts/offer.ts FORMULA_SKUS): an F1 subscription stays F1, an F2 one stays F2. */
 export const PRODUCT_SKUS: Record<ProductKey, string> = { relax: 'RIT-RELAX-POUCH-30', metabolism: 'RIT-METAB-POUCH-30' }
 export const QUANTITY_OPTIONS = [1, 3, 5] as const
 

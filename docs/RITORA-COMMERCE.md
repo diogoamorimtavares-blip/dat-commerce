@@ -7,15 +7,21 @@ a published version is never edited in place, and every order / subscription sna
 
 ## Offers and versions
 
-| Offer | Version | Sold as | Notes |
-|---|---|---|---|
-| `ritora-relax` | 5 | [01] Vesper, pack ladder | v4 terms + post-purchase list + complement refill 24.99 |
-| `ritora-metabolism` | 5 | [02] Baseline, pack ladder | same as relax |
-| `ritora-routine` | 4 | The Two-Sided Day (both products) | unchanged; no complement add-on, no post-purchase |
-| `ritora-pp-metabolism` | 1 | one-click step after a Vesper order | `presentation: post_purchase` |
-| `ritora-pp-relax` | 1 | one-click step after a Baseline order | `presentation: post_purchase` |
+Formula 2 versions are served by default. The Formula 1 versions are seeded too and are served only when Formula 2 is
+switched off (see **Formula 1 / Formula 2** below).
 
-Older versions stay in the database (not retired), so orders and subscriptions sold on them keep their terms.
+| Offer | Served (Formula 2) | Formula 1 version | Sold as | Notes |
+|---|---|---|---|---|
+| `ritora-relax` | **6** | 5 | [01] Vesper, pack ladder | v4 terms + post-purchase list + complement refill 24.99 |
+| `ritora-metabolism` | **6** | 5 | [02] Baseline, pack ladder | same as relax |
+| `ritora-routine` | **6** | 4 | The Two-Sided Day (both products) | no complement add-on, no post-purchase |
+| `ritora-pp-metabolism` | **2** | 1 | one-click step after a Vesper order | `presentation: post_purchase` |
+| `ritora-pp-relax` | **2** | 1 | one-click step after a Baseline order | `presentation: post_purchase` |
+
+Each Formula 2 version has exactly the terms of its Formula 1 version. Only the pouch SKUs (`…-F2`) and
+`formula_generation: 2` differ, which a unit test asserts. Older versions stay in the database (not retired), so orders
+and subscriptions sold on them keep their terms. In `contracts/provisional-offers.json`, `offers` holds the served
+versions (the storefront reads only these) and `formula1_offers` holds the Formula 1 versions (seeded as well).
 
 ## Tiers and prices (relax / metabolism, v4 = v5)
 
@@ -123,6 +129,56 @@ subscription DTO lines and title, available add-ons, post-purchase step titles a
 titles. Handles, SKUs, offer ids, add-on ids, bonus ids and product keys (`relax` / `metabolism`) are identity and never
 change. The seed renames the catalogue products in place.
 
+## Formula 1 / Formula 2 (owner 2026-12-06: the pouches shipping from today are Formula 2)
+
+- **SKUs:** each product has two variants and keeps the same product, title and handle.
+  - Formula 1: `RIT-RELAX-POUCH-30` / `RIT-METAB-POUCH-30` (spec §3.2 / §3.3)
+  - Formula 2: `RIT-RELAX-POUCH-30-F2` / `RIT-METAB-POUCH-30-F2` (spec §3.4 / §3.5)
+  - Each variant has its own inventory item at the Portugal warehouse, the same price (39.99) and
+    `metadata.formula_generation` 1 or 2.
+  - Titles stay "Ritora [01] Vesper" / "Ritora [02] Baseline". No ingredient trademark (KSM-66®, Suntheanine®,
+    PharmaGABA®, Carnipure®, BioPerine® belong to third parties) appears in any Medusa title.
+- **Switch:** `RITORA_F2_ACTIVE`, a comma list of `relax` / `metabolism`, read on every call; a restart applies a new value.
+  - Unset means both on (the default).
+  - `none` or an empty value means both off, which goes back to Formula 1.
+  - A Formula 2 version is served only when every product its packs sell is on, so the routine needs both.
+- **Add-ons:** the complement add-on is sold in the generation of its own product's switch, at the same price.
+- **Unchanged:** no preorder, no backorder, no automatic switch on stock. Checkout, funnels, reservation and the
+  28-day logic are as before.
+- **What it decides:** only which offer version is the current one. Exact versions (order and subscription snapshots)
+  always resolve. A checkout session that names a Formula 2 version that is switched off is refused with
+  422 `formula_not_active`.
+- **`formula_generation` (1 | 2) is exposed on:**
+  - the served offer
+  - `quote.offer`, quote lines and next-payment items
+  - order summary `offer` and lines
+  - subscription DTO lines
+  - the order snapshot (`metadata.dr.formula_generation`)
+- **Existing Formula 1 subscriptions keep their record** (F1 SKU, price, cadence). There is no migration. Because only
+  Formula 2 is produced:
+  - every renewal ORDER carries the product's active SKU, so stock is drawn from F2 and the line keeps
+    `metadata.ordered_sku` = the subscription's SKU;
+  - every fulfilment payload maps a pouch SKU to its active SKU (`FulfilmentLine.ordered_sku` keeps the sold SKU), so
+    the warehouse is never asked for Formula 1 while Formula 2 is on.
+
+  See `activeSku` in `src/lib/formula.ts`, plus `createRenewalOrder` and `buildFulfilmentOrder`.
+- **Reporting COGS:** the F2 SKUs have no confirmed COGS row yet. They use the €2.00 default and are listed in
+  `missing_cogs_skus` until Finance provides a figure.
+
+## Deploy (VPS)
+
+1. `git pull`, then `npm run build`. There is no database migration.
+2. `npm run seed`. This upserts the served and Formula 1 offer versions and renames the products in place. It also adds
+   the Formula 2 variants and their inventory items; the levels are created at `RITORA_INITIAL_STOCK`, default 0.
+   Existing levels, prices, orders and subscriptions are not touched.
+3. **Stock:** the pouches in the warehouse are Formula 2. In Medusa Admin → Inventory, set the Portugal-warehouse
+   level of `RIT-RELAX-POUCH-30-F2` and `RIT-METAB-POUCH-30-F2` to the physical count, and set
+   `RIT-RELAX-POUCH-30` / `RIT-METAB-POUCH-30` to 0. Until then, Formula 2 checkouts answer 409 `out_of_stock`.
+4. Leave `RITORA_F2_ACTIVE` unset (Formula 2 on). Set `RITORA_F2_ACTIVE=none` and restart only to go back to Formula 1.
+5. Restart the server and the worker.
+6. Copy `contracts/*.ts` and `provisional-offers.json` to datsites.
+
 ## Formulation
 
-dat-commerce has no product-spec or formulation model; formulas live in the brand spec and the storefront.
+dat-commerce has no formulation model. Formulas live in the brand spec and the storefront; Medusa only knows which
+formula a SKU is.

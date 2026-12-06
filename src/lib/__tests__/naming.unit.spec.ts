@@ -17,7 +17,10 @@ describe('customer-facing names (brand spec 2026-12-06)', () => {
     }
     // SKUs and product keys are identity and stay
     expect(PRODUCT_SKUS).toEqual({ relax: 'RIT-RELAX-POUCH-30', metabolism: 'RIT-METAB-POUCH-30' })
-    expect(Object.keys(PRODUCT_NAMES).sort()).toEqual(['RIT-METAB-POUCH-30', 'RIT-RELAX-POUCH-30'])
+    expect(Object.keys(PRODUCT_NAMES).sort()).toEqual(['RIT-METAB-POUCH-30', 'RIT-METAB-POUCH-30-F2', 'RIT-RELAX-POUCH-30', 'RIT-RELAX-POUCH-30-F2'])
+    // Formula 2 SKUs: same names, no ingredient trademarks
+    expect(lineTitle({ sku: 'RIT-RELAX-POUCH-30-F2', kind: 'pack' }, 'es')).toBe('Ritora [01] Vesper')
+    expect(lineTitle({ sku: 'RIT-METAB-POUCH-30-F2', qty: 1, kind: 'addon', addon_id: 'complement-metabolism' }, 'fr')).toBe('[02] Baseline — 1 sachet')
   })
 
   it('add-ons: complement "[02] Baseline — 1 pouch" (localized), protection "Delivery protection" (localized)', () => {

@@ -5,7 +5,8 @@ import {
   CANCEL_REQUESTED, commandFor, packProduct, packQty, renewalPriceFor, retentionAlternatives, storeDto, validateRequest, validateRetentionConfig,
 } from '../subscription-requests'
 
-const offers = (offersJson as any).offers
+// served (Formula 2) + Formula 1 versions: F1 subscriptions are priced from their own F1 offers
+const offers = [...(offersJson as any).offers, ...(offersJson as any).formula1_offers]
 const cfg = (): RetentionConfig => structuredClone(DEFAULT_RETENTION_CONFIG)
 const sub = (over: Record<string, unknown> = {}) => ({
   id: 'drsub_1', status: 'active', email: 'a@example.com', customer_id: 'cus_1', cadence_days: 28, renewal_index: 2,

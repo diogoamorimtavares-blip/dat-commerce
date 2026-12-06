@@ -13,7 +13,10 @@ import { buildFulfilmentOrder } from '../../src/lib/fulfilment/order'
  * 13.60 first order / 24.99 per refill (offers v5) with v4 subscriptions untouched.
  */
 jest.setTimeout(240_000)
-const RELAX = 'RIT-RELAX-POUCH-30', METAB = 'RIT-METAB-POUCH-30', PROTECT = 'RIT-SHIP-PROTECT'
+// served offers are Formula 2 (v6, default RITORA_F2_ACTIVE): new orders sell the -F2 SKUs
+const RELAX = 'RIT-RELAX-POUCH-30-F2', METAB = 'RIT-METAB-POUCH-30-F2', PROTECT = 'RIT-SHIP-PROTECT'
+const RELAX1 = 'RIT-RELAX-POUCH-30', METAB1 = 'RIT-METAB-POUCH-30'
+const isMetab = (sku: string) => sku.startsWith('RIT-METAB-POUCH-30')
 
 medusaIntegrationTestRunner({
   inApp: true,
@@ -100,9 +103,9 @@ medusaIntegrationTestRunner({
     it('post-purchase offers are never listed and never a checkout session', async () => {
       const l = await api.get('/store/dr/offers?market=es', hdr())
       expect(l.data.offers.map((o: any) => o.offer_id).sort()).toEqual(['ritora-metabolism', 'ritora-relax', 'ritora-routine'])
-      expect(l.data.offers.map((o: any) => [o.offer_id, o.version]).sort()).toEqual([['ritora-metabolism', 5], ['ritora-relax', 5], ['ritora-routine', 4]])
+      expect(l.data.offers.map((o: any) => [o.offer_id, o.version]).sort()).toEqual([['ritora-metabolism', 6], ['ritora-relax', 6], ['ritora-routine', 6]])
       await expect(session({ offer_id: 'ritora-pp-metabolism', tier_id: '2x', purchase: 'one_time' })).rejects.toMatchObject({ response: { status: 422, data: { code: 'offer_not_sellable' } } })
-      expect((await api.get('/store/dr/offers/ritora-pp-relax', hdr())).data.offer).toMatchObject({ presentation: 'post_purchase', version: 1 })
+      expect((await api.get('/store/dr/offers/ritora-pp-relax', hdr())).data.offer).toMatchObject({ presentation: 'post_purchase', version: 2, formula_generation: 2 })
     })
 
     for (const [parent, ppOffer, sku, name] of [['ritora-relax', 'ritora-pp-metabolism', METAB, '[02] Baseline'], ['ritora-metabolism', 'ritora-pp-relax', RELAX, '[01] Vesper']] as const) {
@@ -130,7 +133,7 @@ medusaIntegrationTestRunner({
       })
     }
 
-    it('complement add-on: 13.60 first order, 24.99 per refill on v5 — quote, record, portal, add_addon, renewal; cadence 28, shipping 0', async () => {
+    it('complement add-on: 13.60 first order, 24.99 per refill on v5 / v6 — quote, record, portal, add_addon, renewal; cadence 28, shipping 0', async () => {
       const s = await session({ tier_id: '1x', addon_ids: ['complement-metabolism'] })
       expect(s.quote.lines.find((l: any) => l.sku === METAB)).toMatchObject({ unit_minor: 1360, total_minor: 1360, recurring: true })
       expect(s.quote.total_now_minor).toBe(3299 + 1360); expect(s.quote.shipping_minor).toBe(0)
@@ -138,7 +141,7 @@ medusaIntegrationTestRunner({
       expect(s.quote.next_payment.items.find((i: any) => i.sku === METAB)).toMatchObject({ total_minor: 2499, title: '[02] Baseline — 1 bolsa' })
       const done = await finish(s.session_id)
       const rec = await sub(done.subscription_id)
-      expect(rec).toMatchObject({ offer_version: 5, cadence_days: 28, shipping_minor: 0 })
+      expect(rec).toMatchObject({ offer_version: 6, cadence_days: 28, shipping_minor: 0 })
       expect(rec.lines.find((l: any) => l.sku === METAB)).toMatchObject({ renewal_price_minor: 2499, addon_id: 'complement-metabolism' })
       const lines = (await api.get(`/store/dr/subscriptions/${done.subscription_id}/lines`, bff(done.email))).data
       expect(lines).toMatchObject({ next_payment_minor: 3799 + 2499, shipping_minor: 0, cadence_days: 28 })
@@ -158,7 +161,7 @@ medusaIntegrationTestRunner({
 
     it('subscriptions sold on v4 keep the 13.60 complement refill (record + available add-ons + renewal), after re-seeding v5', async () => {
       // the v4 record as it is live today (v5 with the v4 complement refill and no post-purchase list)
-      const v4 = structuredClone(loadOffers().find(o => o.offer_id === 'ritora-relax')!)
+      const v4 = structuredClone(loadOffers().find(o => o.offer_id === 'ritora-relax' && o.version === 5)!)
       v4.version = 4; v4.post_purchase_offer_ids = []
       for (const a of v4.addons!) if (a.addon_id === 'complement-metabolism') a.renewal = { price_minor: 1360 }
       await (C().resolve('dr_offer') as any).createOfferVersionRecords({ offer_id: v4.offer_id, version: 4, status: v4.status, brand: 'ritora', data: v4 })
@@ -167,10 +170,51 @@ medusaIntegrationTestRunner({
       const done = await finish(s.session_id)
       const c = await finish((await session({ offer_version: 4, tier_id: '1x' })).session_id)
       await seedRitora(C()) // deploy step: v5 upserted again, v4 records untouched
-      expect((await sub(done.subscription_id)).lines.find((l: any) => l.sku === METAB).renewal_price_minor).toBe(1360)
+      expect((await sub(done.subscription_id)).lines.find((l: any) => isMetab(l.sku)).renewal_price_minor).toBe(1360)
       expect((await api.get(`/store/dr/subscriptions/${c.subscription_id}/lines`, bff(c.email))).data.available_addons.find((a: any) => a.addon_id === 'complement-metabolism').renewal_price_minor).toBe(1360)
       const rep = await runRenewals(C(), addDays(new Date(), 29))
       expect((await orderItems(rep.orders[rep.charged.indexOf(done.subscription_id)])).metadata.dr.total_minor).toBe(3799 + 1360)
+    })
+    it('Formula 2: seeded variants, served by default, formula_generation everywhere; switch off → Formula 1; F1 subscriptions renew shipping the active SKU', async () => {
+      const prod: any = C().resolve(Modules.PRODUCT)
+      const [relax] = await prod.listProducts({ handle: 'ritora-relax' }, { relations: ['variants'] })
+      expect(relax.title).toBe('Ritora [01] Vesper')
+      expect(relax.variants.map((v: any) => [v.sku, v.metadata?.formula_generation]).sort()).toEqual([[RELAX1, 1], [RELAX, 2]].sort())
+      // served offer + quote + order summary + subscription lines
+      expect((await api.get('/store/dr/offers/ritora-relax', hdr())).data.offer).toMatchObject({ version: 6, formula_generation: 2 })
+      const s = await session({ tier_id: '1x', addon_ids: ['complement-metabolism'] })
+      expect(s.quote.offer).toMatchObject({ version: 6, formula_generation: 2, title: 'Ritora [01] Vesper' })
+      expect(s.quote.lines.filter((l: any) => l.kind !== 'gift').map((l: any) => [l.sku, l.formula_generation])).toEqual([[RELAX, 2], [METAB, 2]])
+      expect(s.quote.next_payment.items.map((i: any) => i.formula_generation)).toEqual([2, 2])
+      const done = await finish(s.session_id)
+      const sum = (await api.get(`/store/dr/orders/${done.order_id}/summary`, ppHdr())).data.summary
+      expect(sum.offer.formula_generation).toBe(2); expect(sum.lines.map((l: any) => l.formula_generation)).toEqual([2, 2])
+      expect(sum.subscription.lines.map((l: any) => [l.sku, l.formula_generation])).toEqual([[RELAX, 2], [METAB, 2]])
+      expect((await orderItems(done.order_id)).metadata.dr.formula_generation).toBe(2)
+
+      const prev = process.env.RITORA_F2_ACTIVE
+      try {
+        // switched off: Formula 1 versions are served again; an explicit Formula 2 version is refused
+        process.env.RITORA_F2_ACTIVE = 'none'
+        expect((await api.get('/store/dr/offers/ritora-relax', hdr())).data.offer).toMatchObject({ version: 5, formula_generation: 1 })
+        expect((await api.get('/store/dr/offers/ritora-routine', hdr())).data.offer.version).toBe(4)
+        await expect(session({ offer_version: 6 })).rejects.toMatchObject({ response: { status: 422, data: { code: 'formula_not_active' } } })
+        const f1 = await finish((await session({ tier_id: '2+1' })).session_id)
+        expect((await orderItems(f1.order_id)).items.every((i: any) => i.variant_sku === RELAX1)).toBe(true)
+        const rec = await sub(f1.subscription_id)
+        expect(rec.items).toEqual([{ sku: RELAX1, qty: 3 }])
+        // per product: relax only → relax v6, metabolism F1, routine F1 (needs both)
+        process.env.RITORA_F2_ACTIVE = 'relax'
+        expect((await api.get('/store/dr/offers', hdr())).data.offers.map((o: any) => [o.offer_id, o.version]).sort()).toEqual([['ritora-metabolism', 5], ['ritora-relax', 6], ['ritora-routine', 4]])
+        // back on (default): the F1 subscription keeps its record; its renewal ORDER and the warehouse payload carry F2
+        delete process.env.RITORA_F2_ACTIVE
+        const rep = await runRenewals(C(), addDays(new Date(), 29))
+        const ro = await orderItems(rep.orders[rep.charged.indexOf(f1.subscription_id)])
+        expect(ro.metadata.dr.total_minor).toBe(6999)
+        expect(ro.items.map((i: any) => [i.variant_sku, i.metadata?.ordered_sku])).toEqual(ro.items.map(() => [RELAX, RELAX1]))
+        expect((await sub(f1.subscription_id)).items).toEqual([{ sku: RELAX1, qty: 3 }])
+        expect(buildFulfilmentOrder(await orderItems(f1.order_id)).lines.map((l: any) => [l.sku, l.ordered_sku])).toEqual((await orderItems(f1.order_id)).items.map(() => [RELAX, RELAX1]))
+      } finally { if (prev === undefined) delete process.env.RITORA_F2_ACTIVE; else process.env.RITORA_F2_ACTIVE = prev }
     })
   },
 })

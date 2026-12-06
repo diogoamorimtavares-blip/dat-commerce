@@ -91,6 +91,9 @@ export interface OfferVersion {
   /** Legacy (old clients only): bump = the bumped offer's smallest tier at its one-time price. New storefronts send addon_ids. */
   order_bump_offer_ids: string[]
   post_purchase_offer_ids: string[]
+  /** Formula the version's pouch SKUs carry (absent = 1). A Formula 2 version (v6, 2026-12-06) is INACTIVE until its products
+   *  are switched on (RITORA_F2_ACTIVE, src/lib/formula.ts): until then the current Formula 1 version is served. */
+  formula_generation?: FormulaGeneration
 }
 
 /** A post-purchase-only offer: never a checkout session, never in the public offer list. */
@@ -100,6 +103,33 @@ export const isPostPurchaseOnly = (o: Pick<OfferVersion, 'presentation'>) => o.p
 export const SKU_SUPPLY_DAYS: Record<string, number> = {
   'RIT-RELAX-POUCH-30': 30,
   'RIT-METAB-POUCH-30': 30,
+  'RIT-RELAX-POUCH-30-F2': 30,
+  'RIT-METAB-POUCH-30-F2': 30,
+}
+
+/**
+ * Formula generations (owner 2026-12-06). Formula 1 = the formula on the shelf today (spec §3.2 / §3.3); Formula 2 = the
+ * next generation (spec §3.4 / §3.5). Each generation is its own SKU / variant on the SAME product (names unchanged), so an
+ * order always ships the formula of the SKU it sold, and F1 orders / subscriptions keep their F1 SKU.
+ */
+export type FormulaGeneration = 1 | 2
+export type FormulaProduct = 'relax' | 'metabolism'
+export const FORMULA_SKUS: Record<FormulaProduct, Record<FormulaGeneration, string>> = {
+  relax: { 1: 'RIT-RELAX-POUCH-30', 2: 'RIT-RELAX-POUCH-30-F2' },
+  metabolism: { 1: 'RIT-METAB-POUCH-30', 2: 'RIT-METAB-POUCH-30-F2' },
+}
+/** sku → { product, generation } for the pouch SKUs; null for anything else (e.g. RIT-SHIP-PROTECT). */
+export function formulaOfSku(sku: string): { product: FormulaProduct; generation: FormulaGeneration } | null {
+  for (const product of Object.keys(FORMULA_SKUS) as FormulaProduct[])
+    for (const g of [1, 2] as FormulaGeneration[]) if (FORMULA_SKUS[product][g] === sku) return { product, generation: g }
+  return null
+}
+export const formulaGenerationOf = (o: Pick<OfferVersion, 'formula_generation'>): FormulaGeneration => o.formula_generation ?? 1
+/** Products whose pack (tier) SKUs this version sells — the switch that must be on for a Formula 2 version to be served. */
+export function packProducts(o: Pick<OfferVersion, 'tiers'>): FormulaProduct[] {
+  const out = new Set<FormulaProduct>()
+  for (const t of o.tiers) for (const b of [t.one_time, t.subscription?.acquisition, t.subscription?.renewal]) for (const i of b?.items ?? []) { const f = formulaOfSku(i.sku); if (f) out.add(f.product) }
+  return [...out]
 }
 
 /** Service SKUs: real Medusa variants (priced, on the order) that are NOT physical goods — no inventory, never sent to Supply. */
@@ -139,6 +169,11 @@ export function validateOffer(o: OfferVersion): string[] {
       errs.push(`${o.offer_id}: a post_purchase offer has no add-ons, bonuses, bumps or post-purchase list of its own`)
     if (o.default_purchase !== 'one_time') errs.push(`${o.offer_id}: a post_purchase offer defaults to one_time`)
   }
+  // every pack SKU of a version is of the version's formula generation
+  const gen = formulaGenerationOf(o)
+  // (product add-ons are sold in the generation their own product is switched to — src/lib/formula.ts — so only packs are checked)
+  const pouchSkus = o.tiers.flatMap(t => [t.one_time, t.subscription?.acquisition, t.subscription?.renewal].flatMap(b => (b?.items ?? []).map(i => i.sku)))
+  for (const sku of new Set(pouchSkus)) { const f = formulaOfSku(sku); if (f && f.generation !== gen) errs.push(`${o.offer_id}: ${sku} is Formula ${f.generation} in a Formula ${gen} version`) }
   const tierIds = new Set(o.tiers.map(t => t.tier_id))
   for (const b of o.bonuses) for (const tid of b.tier_ids ?? []) if (!tierIds.has(tid)) errs.push(`${o.offer_id}: bonus ${b.bonus_id} names unknown tier ${tid}`)
   const seen = new Set<string>()
