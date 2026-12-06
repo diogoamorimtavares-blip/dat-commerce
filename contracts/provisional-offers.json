@@ -1,8 +1,8 @@
 {
- "_note": "PROVISIONAL v4 \u2014 OWNER DECISION 2026-12-06: every NEW subscription renews every 28 DAYS (all offers, all tiers; existing subscriptions keep the cadence they were sold with) with the SAME quantity as the pack bought (1/3/5 pouches; 3 and 5 pouches = explicit owner override renewal.multi_user=true). Ladder Buy 1 / Buy 2 Get 1 free / Buy 3 Get 2 free, prices unchanged from v3. Add-ons (opt-in, never pre-selected): the complement product (the OTHER product, 1 pouch) 13.60 first order and every renewal; shipping protection (RIT-SHIP-PROTECT) 4.95 first order and every renewal. Digital guide = tiers 2+1 and 3+2, first order only. Shipping is ALWAYS free (every tier, one-time and subscription, first order and renewals; owner 2026-12-06 \u2014 the 1x one-time 3.90 is gone). Prices EUR minor units, VAT-inclusive (VAT ignored for now, owner). order_bump_offer_ids kept for old clients only.",
+ "_note": "PROVISIONAL v5 (2026-12-06, brand sprint) \u2014 ritora-relax@5 and ritora-metabolism@5 are v4 UNCHANGED (pack prices, tiers, 28-day cadence, free shipping, guide on 2+1 / 3+2, protection 4.95) except (a) OWNER DECISION 2026-12-06 (brand sprint): the complement add-on (complement-relax / complement-metabolism, 1 pouch) stays 13.60 on the first order and renews at 24.99 per refill (was 13.60) \u2014 subscriptions sold on v4 keep 13.60 (lines snapshotted) \u2014 and (b) post_purchase_offer_ids, which now name the one-click post-purchase offer of the OTHER protocol twice: step 0 (upsell) = its default tier '2x' (2 pouches, 29.99 one-time), step 1 (downsell after a decline) = its cheapest tier '1x' (1 pouch, 12.99). Owner spec \u00a711 P20. ritora-pp-relax@1 / ritora-pp-metabolism@1 are presentation 'post_purchase': sold ONLY as a post-purchase step on an order whose list names them (never listed by GET /store/dr/offers, refused by checkout sessions; storefronts must skip presentation 'post_purchase'); one-time, no subscription, free shipping (added to the paid order's shipment, no extra postage). ritora-routine stays @4 (no post-purchase). Previous note (v4): PROVISIONAL v4 \u2014 OWNER DECISION 2026-12-06: every NEW subscription renews every 28 DAYS (all offers, all tiers; existing subscriptions keep the cadence they were sold with) with the SAME quantity as the pack bought (1/3/5 pouches; 3 and 5 pouches = explicit owner override renewal.multi_user=true). Ladder Buy 1 / Buy 2 Get 1 free / Buy 3 Get 2 free, prices unchanged from v3. Add-ons (opt-in, never pre-selected): the complement product (the OTHER product, 1 pouch) 13.60 first order and every renewal; shipping protection (RIT-SHIP-PROTECT) 4.95 first order and every renewal. Digital guide = tiers 2+1 and 3+2, first order only. Shipping is ALWAYS free (every tier, one-time and subscription, first order and renewals; owner 2026-12-06 \u2014 the 1x one-time 3.90 is gone). Prices EUR minor units, VAT-inclusive (VAT ignored for now, owner). order_bump_offer_ids kept for old clients only.",
  "offers": [
   {
-   "version": 4,
+   "version": 5,
    "status": "provisional",
    "brand": "ritora",
    "markets": [
@@ -22,7 +22,10 @@
      ]
     }
    ],
-   "post_purchase_offer_ids": [],
+   "post_purchase_offer_ids": [
+    "ritora-pp-metabolism",
+    "ritora-pp-metabolism"
+   ],
    "offer_id": "ritora-relax",
    "presentation": "pack_ladder",
    "products": [
@@ -164,7 +167,7 @@
       "compare_at_minor": 3999
      },
      "renewal": {
-      "price_minor": 1360
+      "price_minor": 2499
      },
      "recurring_on_subscription": true
     },
@@ -187,7 +190,7 @@
    ]
   },
   {
-   "version": 4,
+   "version": 5,
    "status": "provisional",
    "brand": "ritora",
    "markets": [
@@ -207,7 +210,10 @@
      ]
     }
    ],
-   "post_purchase_offer_ids": [],
+   "post_purchase_offer_ids": [
+    "ritora-pp-relax",
+    "ritora-pp-relax"
+   ],
    "offer_id": "ritora-metabolism",
    "presentation": "pack_ladder",
    "products": [
@@ -349,7 +355,7 @@
       "compare_at_minor": 3999
      },
      "renewal": {
-      "price_minor": 1360
+      "price_minor": 2499
      },
      "recurring_on_subscription": true
     },
@@ -575,6 +581,118 @@
      "recurring_on_subscription": true
     }
    ],
+   "order_bump_offer_ids": []
+  },
+  {
+   "version": 1,
+   "status": "provisional",
+   "brand": "ritora",
+   "markets": [
+    "es",
+    "fr"
+   ],
+   "currency": "EUR",
+   "default_purchase": "one_time",
+   "bonuses": [],
+   "post_purchase_offer_ids": [],
+   "offer_id": "ritora-pp-metabolism",
+   "presentation": "post_purchase",
+   "products": [
+    "ritora-metabolism"
+   ],
+   "tiers": [
+    {
+     "tier_id": "2x",
+     "label_key": "tier.pp.two",
+     "is_default": true,
+     "supply_days": 60,
+     "subscription": null,
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-METAB-POUCH-30",
+        "qty": 2
+       }
+      ],
+      "price_minor": 2999,
+      "shipping_minor": 0
+     }
+    },
+    {
+     "tier_id": "1x",
+     "label_key": "tier.pp.one",
+     "is_default": false,
+     "supply_days": 30,
+     "subscription": null,
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-METAB-POUCH-30",
+        "qty": 1
+       }
+      ],
+      "price_minor": 1299,
+      "shipping_minor": 0
+     }
+    }
+   ],
+   "addons": [],
+   "order_bump_offer_ids": []
+  },
+  {
+   "version": 1,
+   "status": "provisional",
+   "brand": "ritora",
+   "markets": [
+    "es",
+    "fr"
+   ],
+   "currency": "EUR",
+   "default_purchase": "one_time",
+   "bonuses": [],
+   "post_purchase_offer_ids": [],
+   "offer_id": "ritora-pp-relax",
+   "presentation": "post_purchase",
+   "products": [
+    "ritora-relax"
+   ],
+   "tiers": [
+    {
+     "tier_id": "2x",
+     "label_key": "tier.pp.two",
+     "is_default": true,
+     "supply_days": 60,
+     "subscription": null,
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-RELAX-POUCH-30",
+        "qty": 2
+       }
+      ],
+      "price_minor": 2999,
+      "shipping_minor": 0
+     }
+    },
+    {
+     "tier_id": "1x",
+     "label_key": "tier.pp.one",
+     "is_default": false,
+     "supply_days": 30,
+     "subscription": null,
+     "one_time": {
+      "items": [
+       {
+        "sku": "RIT-RELAX-POUCH-30",
+        "qty": 1
+       }
+      ],
+      "price_minor": 1299,
+      "shipping_minor": 0
+     }
+    }
+   ],
+   "addons": [],
    "order_bump_offer_ids": []
   }
  ]

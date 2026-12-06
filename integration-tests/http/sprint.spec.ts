@@ -62,7 +62,7 @@ medusaIntegrationTestRunner({
       for (const [tier, units, now, renew] of [['1x', 1, 3299, 3799], ['2+1', 3, 4999, 6999], ['3+2', 5, 6799, 9999]] as const) {
         const s = await session({ tier_id: tier })
         const q = s.quote
-        expect(q.offer.version).toBe(4)
+        expect(q.offer.version).toBe(5) // v5 (brand sprint): post-purchase list + complement refill 24.99; pack terms as v4
         expect(q.lines.filter((l: any) => l.kind === 'addon')).toEqual([]) // never pre-selected
         expect(q.total_now_minor).toBe(now)
         expect(q.next_payment).toMatchObject({ amount_minor: renew, cadence_days: 28, units, items: [{ sku: RELAX, qty: units, total_minor: renew, kind: 'pack' }] })
@@ -85,8 +85,9 @@ medusaIntegrationTestRunner({
         [RELAX, 'pack', null, true], [METAB, 'addon', 'complement-metabolism', true], [PROTECT, 'addon', 'shipping-protection', true], ['bonus:guide-routine', 'gift', null, false]])
       expect(q.lines.find((l: any) => l.sku === METAB)).toMatchObject({ unit_minor: 1360, compare_at_minor: 3999 })
       expect(q.total_now_minor).toBe(4999 + 1360 + 495)
-      expect(q.next_payment).toMatchObject({ amount_minor: 6999 + 1360 + 495, units: 4, cadence_days: 28 })
-      expect(q.next_payment.items.map((i: any) => [i.sku, i.kind, i.total_minor])).toEqual([[RELAX, 'pack', 6999], [METAB, 'addon', 1360], [PROTECT, 'addon', 495]])
+      // complement: 13.60 on the first order, 24.99 per refill (owner 2026-12-06, offer v5)
+      expect(q.next_payment).toMatchObject({ amount_minor: 6999 + 2499 + 495, units: 4, cadence_days: 28 })
+      expect(q.next_payment.items.map((i: any) => [i.sku, i.kind, i.total_minor, i.title])).toEqual([[RELAX, 'pack', 6999, 'Ritora [01] Vesper'], [METAB, 'addon', 2499, '[02] Baseline — 1 bolsa'], [PROTECT, 'addon', 495, 'Protección del envío']])
       const u = await api.patch(`/store/dr/checkout/sessions/${s.session_id}`, { addon_ids: ['shipping-protection'] }, hdr())
       expect(u.data.quote.total_now_minor).toBe(4999 + 495); expect(u.data.quote.next_payment.amount_minor).toBe(6999 + 495)
       const none = await api.patch(`/store/dr/checkout/sessions/${s.session_id}`, { addon_ids: [] }, hdr())
@@ -166,27 +167,27 @@ medusaIntegrationTestRunner({
       expect(sb).toMatchObject({ cadence_days: 28, items: [{ sku: RELAX, qty: 5 }], renewal_price_minor: 9999 })
       expect(sb.lines).toEqual([
         { sku: RELAX, qty: 5, renewal_price_minor: 9999, kind: 'pack' },
-        { sku: METAB, qty: 1, renewal_price_minor: 1360, kind: 'addon', addon_id: 'complement-metabolism' },
+        { sku: METAB, qty: 1, renewal_price_minor: 2499, kind: 'addon', addon_id: 'complement-metabolism' },
         { sku: PROTECT, qty: 1, renewal_price_minor: 495, kind: 'addon', addon_id: 'shipping-protection' }])
       expect(Math.round((+new Date(sb.next_charge_at) - Date.now()) / 86_400_000)).toBe(28)
       const o = (await C().resolve('order').listOrders({ id: done.order_id }))[0]
-      expect(o.metadata.dr).toMatchObject({ addon_ids: ['complement-metabolism', 'shipping-protection'], bonuses: [{ bonus_id: 'guide-routine', kind: 'digital_guide' }], recurring_total_minor: 9999 + 1360 + 495, cadence_days: 28 })
+      expect(o.metadata.dr).toMatchObject({ addon_ids: ['complement-metabolism', 'shipping-protection'], bonuses: [{ bonus_id: 'guide-routine', kind: 'digital_guide' }], recurring_total_minor: 9999 + 2499 + 495, cadence_days: 28 })
       const log = await until(() => (C().resolve('dr_event') as any).listDrEventLogs({ order_id: done.order_id }), l => l.length >= 2)
       const placed = log.find((e: any) => e.name === 'Order Placed').payload
-      expect(placed.value_minor).toBe(6799 + 1360 + 495); expect(placed.recurring_total_minor).toBe(11854); expect(placed.cadence_days).toBe(28)
+      expect(placed.value_minor).toBe(6799 + 1360 + 495); expect(placed.recurring_total_minor).toBe(12993); expect(placed.cadence_days).toBe(28)
       expect([...new Set(placed.items.map((i: any) => i.kind))].sort()).toEqual(['addon', 'gift', 'pack'])
       expect(placed.items.reduce((n: number, i: any) => n + i.qty * i.unit_minor, 0)).toBe(6799 + 1360 + 495)
       const started = log.find((e: any) => e.name === 'Subscription Started').payload
-      expect(started.value_minor).toBe(11854); expect(started.items).toHaveLength(3)
+      expect(started.value_minor).toBe(12993); expect(started.items).toHaveLength(3)
       // renewal: one order with every recurring line at its renewal price
       const rep = await runRenewals(C(), addDays(new Date(), 29))
       const ro = (await C().resolve('query').graph({ entity: 'order', fields: ['id', 'metadata', 'items.*'], filters: { id: rep.orders[rep.charged.indexOf(done.subscription_id)] } })).data[0]
-      expect(ro.metadata.dr.total_minor).toBe(11854)
+      expect(ro.metadata.dr.total_minor).toBe(12993)
       const bySku = (sku: string) => ro.items.filter((i: any) => i.variant_sku === sku).reduce((n: number, i: any) => n + Number(i.quantity), 0)
       expect([bySku(RELAX), bySku(METAB), bySku(PROTECT)]).toEqual([5, 1, 1])
       const rl = await until(() => (C().resolve('dr_event') as any).listDrEventLogs({ subscription_id: done.subscription_id, name: 'Renewal Succeeded' }), l => l.length >= 1)
-      expect(rl[0].payload).toMatchObject({ value_minor: 11854, recurring_total_minor: 11854, cadence_days: 28 })
-      expect(rl[0].payload.items.reduce((n: number, i: any) => n + i.qty * i.unit_minor, 0)).toBe(11854)
+      expect(rl[0].payload).toMatchObject({ value_minor: 12993, recurring_total_minor: 12993, cadence_days: 28 })
+      expect(rl[0].payload.items.reduce((n: number, i: any) => n + i.qty * i.unit_minor, 0)).toBe(12993)
     })
 
     it('existing subscription records are untouched: cadence 30, no lines, pack price only — the 28-day offers never rewrite them', async () => {
@@ -219,15 +220,15 @@ medusaIntegrationTestRunner({
       const cmd = (body: any, key: string) => api.post(`/store/dr/subscriptions/${id}/commands`, body, bff(done.email, { 'idempotency-key': key }))
       let l = (await api.get(`/store/dr/subscriptions/${id}/lines`, bff(done.email))).data
       expect(l).toMatchObject({ lines: [{ sku: RELAX, qty: 1, renewal_price_minor: 3799, kind: 'pack' }], next_payment_minor: 3799, cadence_days: 28 })
-      expect(l.available_addons.map((a: any) => [a.addon_id, a.renewal_price_minor])).toEqual([['complement-metabolism', 1360], ['shipping-protection', 495]])
+      expect(l.available_addons.map((a: any) => [a.addon_id, a.renewal_price_minor])).toEqual([['complement-metabolism', 2499], ['shipping-protection', 495]])
       const nextAt = (await sub(id)).next_charge_at
-      expect((await cmd({ type: 'add_addon', addon_id: 'complement-metabolism' }, 'a1')).data.subscription.next_payment_minor).toBe(3799 + 1360)
+      expect((await cmd({ type: 'add_addon', addon_id: 'complement-metabolism' }, 'a1')).data.subscription.next_payment_minor).toBe(3799 + 2499)
       expect((await cmd({ type: 'add_addon', addon_id: 'shipping-protection' }, 'a2')).data.subscription.lines).toHaveLength(3)
       await expect(cmd({ type: 'add_addon', addon_id: 'shipping-protection' }, 'a3')).rejects.toMatchObject({ response: { status: 409, data: { code: 'addon_already_active' } } })
       await expect(cmd({ type: 'add_addon', addon_id: 'complement-relax' }, 'a4')).rejects.toMatchObject({ response: { status: 422, data: { code: 'addon_not_available' } } })
       expect(+new Date((await sub(id)).next_charge_at)).toBe(+new Date(nextAt)) // date / cadence untouched
       l = (await api.get(`/store/dr/subscriptions/${id}/lines`, bff(done.email))).data
-      expect(l.next_payment_minor).toBe(3799 + 1360 + 495); expect(l.available_addons).toEqual([])
+      expect(l.next_payment_minor).toBe(3799 + 2499 + 495); expect(l.available_addons).toEqual([])
       expect((await cmd({ type: 'remove_addon', addon_id: 'complement-metabolism' }, 'r1')).data.subscription.next_payment_minor).toBe(3799 + 495)
       await expect(cmd({ type: 'remove_addon', addon_id: 'complement-metabolism' }, 'r2')).rejects.toMatchObject({ response: { status: 404, data: { code: 'addon_not_active' } } })
       const rep = await runRenewals(C(), addDays(new Date(), 29))
@@ -277,7 +278,7 @@ medusaIntegrationTestRunner({
         expect([subs.stripe.payment_method_ref, subs.paypal.payment_method_ref, subs.airwallex.payment_method_ref]).toEqual(['cus_par|pm_par', 'vault:vault_par', 'awx:cus_awx|cst_awx'])
         for (const s of Object.values(subs)) await subSvc().updateDrSubscriptions({ id: s.id, next_charge_at: addDays(new Date(), -1) })
         const rep = await runRenewals(C(), new Date())
-        const want = 6999 + 1360 + 495
+        const want = 6999 + 2499 + 495
         for (const provider of ['stripe', 'paypal', 'airwallex']) {
           const id = subs[provider].id
           expect([provider, rep.charged.includes(id)]).toEqual([provider, true])

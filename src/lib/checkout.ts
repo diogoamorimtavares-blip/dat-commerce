@@ -5,7 +5,7 @@ import {
   createCustomersWorkflow, createPaymentCollectionForCartWorkflow, createPaymentSessionsWorkflow,
   deleteLineItemsWorkflow, updateCartWorkflow, updateOrderWorkflow,
 } from '@medusajs/medusa/core-flows'
-import { SERVICE_SKUS, type OfferBonus, type OfferVersion } from '../../contracts/offer'
+import { SERVICE_SKUS, isPostPurchaseOnly, type OfferBonus, type OfferVersion } from '../../contracts/offer'
 import type {
   Address, CheckoutPresentation, CheckoutSessionState, CompleteResponse, CreateSessionRequest, CreateSessionResponse, GetSessionResponse, InitPaymentRequest, InitPaymentResponse, Quote, QuoteLine, UpdateSessionRequest, UpdateSessionResponse,
 } from '../../contracts/store-api'
@@ -70,11 +70,12 @@ export async function getOffer(container: any, offer_id: string, version?: numbe
   return pickOfferVersion(recs, offer_id, version)
 }
 
-export async function listOffers(container: any, market?: string): Promise<OfferVersion[]> {
+/** Current offers. The public list (store) leaves out post-purchase-only offers; the admin list (`includePostPurchase`) has all. */
+export async function listOffers(container: any, market?: string, opts: { includePostPurchase?: boolean } = {}): Promise<OfferVersion[]> {
   const svc: any = container.resolve('dr_offer')
   const recs = await svc.listOfferVersionRecords({ brand: DEFAULT_BRAND })
   const ids = [...new Set<string>(recs.map((r: any) => r.offer_id))]
-  return ids.map(id => pickOfferVersion(recs, id)).filter(o => !market || o.markets.includes(market as any))
+  return ids.map(id => pickOfferVersion(recs, id)).filter(o => (!market || o.markets.includes(market as any)) && (opts.includePostPurchase || !isPostPurchaseOnly(o)))
 }
 
 async function variantIdsBySku(container: any, skus: string[]): Promise<Record<string, string>> {
@@ -328,6 +329,7 @@ export async function createSession(container: any, req: CreateSessionRequest, s
   await ensureTaxInclusivePrices(container)
   const offer = await getOffer(container, req.offer_id, req.offer_version)
   if (!offer.markets.includes(req.market)) throw new DrError('market_unavailable', `${req.offer_id} not sold in ${req.market}`)
+  if (isPostPurchaseOnly(offer)) throw new DrError('offer_not_sellable', `${req.offer_id} is sold only as a post-purchase step`, 422)
   let funnel: any = null
   if (req.funnel_id) {
     funnel = await getFunnel(container, req.funnel_id)

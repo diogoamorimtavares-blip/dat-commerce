@@ -31,7 +31,7 @@ function container(createdAt = new Date()) {
 async function call(scope: any, o: { orderId?: string; secret?: string; body?: any; headers?: Record<string, string> } = {}) {
   const res: any = { statusCode: 200, body: undefined, setHeader() {}, status(s: number) { this.statusCode = s; return this }, json(b: any) { this.body = b; return this } }
   const headers: Record<string, string> = { ...(o.secret !== undefined ? { 'x-dr-bff-secret': o.secret } : {}), ...(o.headers ?? {}) }
-  await POST({ scope, params: { order_id: o.orderId ?? ORDER }, headers, body: { offer_id: 'ritora-metabolism', tier_id: '1x', idempotency_key: 'pp-key-1', session_token: CART, ...(o.body ?? {}) } } as any, res)
+  await POST({ scope, params: { order_id: o.orderId ?? ORDER }, headers, body: { offer_id: 'ritora-pp-metabolism', tier_id: '1x', idempotency_key: 'pp-key-1', session_token: CART, ...(o.body ?? {}) } } as any, res)
   return res
 }
 
@@ -70,11 +70,11 @@ describe('post-purchase accept: authentication + buyer binding', () => {
     const c = container()
     const a = await call(c, { secret: 'test-bff' })
     expect(a.statusCode).toBe(200)
-    expect(a.body).toMatchObject({ status: 'completed', charged_minor: 3999 }) // downsell 1x one-time, shipping always free (2026-12-06)
+    expect(a.body).toMatchObject({ status: 'completed', charged_minor: 1299 }) // v5: Vesper order → downsell = 1 pouch of [02] Baseline, 12.99 one-time, free shipping (spec §11 P20)
     const b = await call(c, { secret: 'test-bff' })
     expect(b.body.order_id).toBe(a.body.order_id)
     expect(chargeOffSession).toHaveBeenCalledTimes(1)
-    expect(chargeOffSession.mock.calls[0][0]).toMatchObject({ payment_method_ref: 'pm_1', amount_minor: 3999, idempotency_key: `pp:${ORDER}:pp-key-1` })
+    expect(chargeOffSession.mock.calls[0][0]).toMatchObject({ payment_method_ref: 'pm_1', amount_minor: 1299, idempotency_key: `pp:${ORDER}:pp-key-1` })
   })
   it('account flow: BFF-verified customer matching the order is accepted without a session token', async () => {
     const r = await call(container(), { secret: 'test-bff', body: { session_token: undefined, idempotency_key: 'pp-key-acct' }, headers: { 'x-dr-customer-email': 'ANA@example.com' } })

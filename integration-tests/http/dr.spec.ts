@@ -361,12 +361,13 @@ medusaIntegrationTestRunner({
 
     it('post-purchase one-click accept charges the saved method once', async () => {
       const r = await buy({ purchase: 'subscription' })
-      const body = { offer_id: 'ritora-metabolism', tier_id: '1x', idempotency_key: 'pp1', session_token: r.id }
+      // v5: a Vesper order's one-click list = [02] Baseline 2 pouches (29.99), else 1 pouch (12.99)
+      const body = { offer_id: 'ritora-pp-metabolism', tier_id: '2x', idempotency_key: 'pp1', session_token: r.id }
       // the order id alone never charges: no BFF secret → 401; secret but another session's token → 403
       await expect(api.post(`/store/dr/post-purchase/${r.complete.order_id}/accept`, body, hdr())).rejects.toMatchObject({ response: { status: 401 } })
       await expect(api.post(`/store/dr/post-purchase/${r.complete.order_id}/accept`, { ...body, session_token: 'cart_not_this_one' }, ppHdr())).rejects.toMatchObject({ response: { status: 403 } })
       const a = await api.post(`/store/dr/post-purchase/${r.complete.order_id}/accept`, body, ppHdr())
-      expect(a.data.status).toBe('completed')
+      expect(a.data).toMatchObject({ status: 'completed', charged_minor: 2999 })
       const b = await api.post(`/store/dr/post-purchase/${r.complete.order_id}/accept`, body, ppHdr()); expect(b.data.order_id).toBe(a.data.order_id)
       // one-off: a plain order, no subscription, no credit against anything
       const o = (await getContainer().resolve('order').listOrders({ id: a.data.order_id }))[0]

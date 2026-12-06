@@ -54,6 +54,9 @@ export interface FulfilmentOrder {
   total_minor: number
   tax_included_minor: number
   payment: { provider: string; reference: string; seller_entity?: string }
+  /** One-click post-purchase add-on order (2026-12-06): pack it in the SAME parcel as this parent order (`medusa:<parent order id>`),
+   *  no extra postage (the add-on order's shipping_minor is 0). Also tagged `post-purchase` + `ship-with:<parent display id>`. */
+  ship_with_external_id?: string
   tags: string[]                   // e.g. ["dat-commerce", "dr", "subscription", "renewal-2"]
 }
 

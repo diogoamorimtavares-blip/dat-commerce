@@ -144,7 +144,7 @@ export async function acceptPostPurchase(container: any, orderId: string, req: P
   if (!r.ok) return { status: r.requires_action ? 'requires_action' : 'failed', error_code: r.error_code }
   const pseudo = { market: dr.market, locale: dr.locale, email: parent.email, customer_id: parent.customer_id, shipping_address: { ...a, country_code: a.country_code }, items: charge.items, shipping_minor: charge.shipping_minor,
     offer_id: offer.offer_id, offer_version: offer.version, tier_id: req.tier_id, attribution_id: dr.attribution_id, attribution: dr.attribution, experiment: dr.experiment, payment_provider: dr.payment_provider, seller_entity: dr.seller_entity, test: !!dr.test, controlled_test: !!dr.controlled_test, id: '' }
-  const order = await createRenewalOrder(container, pseudo, 0, charge.price_minor, r.reference!, new Date(), { is_renewal: false, renewal_index: 0, subscription_id: undefined, parent_order_id: orderId, post_purchase: true, one_off: true, payment_method_ref: dr.payment_method_ref })
+  const order = await createRenewalOrder(container, pseudo, 0, charge.price_minor, r.reference!, new Date(), { is_renewal: false, renewal_index: 0, subscription_id: undefined, parent_order_id: orderId, parent_display_id: dr.display_id, post_purchase: true, one_off: true, payment_method_ref: dr.payment_method_ref })
   const mod = container.resolve('order')
   await mod.updateOrders(orderId, { metadata: { ...parent.metadata, dr: { ...dr,
     post_purchase: { ...(dr.post_purchase ?? {}), [req.idempotency_key]: order.id },

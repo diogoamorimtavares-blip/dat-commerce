@@ -18,6 +18,8 @@ export function buildFulfilmentOrder(o: any): FulfilmentOrder {
     qty: Number(i.quantity), unit_minor: minor(i.unit_price), is_gift: !!i.metadata?.is_gift || Number(i.unit_price) === 0,
   }))
   const sub = d.offer?.purchase === 'subscription' || d.is_renewal
+  // one-click post-purchase add-on: same parcel as the parent order (no extra postage)
+  const shipWith = d.post_purchase === true && d.parent_order_id ? `medusa:${d.parent_order_id}` : null
   return {
     schema: FULFILMENT_SCHEMA,
     external_id: `medusa:${o.id}`,
@@ -50,7 +52,9 @@ export function buildFulfilmentOrder(o: any): FulfilmentOrder {
       reference: d.payment_reference ?? d.payment_method_ref ?? 'unknown',
       ...(d.seller_entity ? { seller_entity: d.seller_entity } : {}),
     },
-    tags: ['dat-commerce', 'dr', ...(sub ? ['subscription'] : []), ...(d.is_renewal ? [`renewal-${d.renewal_index}`] : [])],
+    ...(shipWith ? { ship_with_external_id: shipWith } : {}),
+    tags: ['dat-commerce', 'dr', ...(sub ? ['subscription'] : []), ...(d.is_renewal ? [`renewal-${d.renewal_index}`] : []),
+      ...(shipWith ? ['post-purchase', `ship-with:${d.parent_display_id ?? d.parent_order_id}`] : [])],
   }
 }
 
