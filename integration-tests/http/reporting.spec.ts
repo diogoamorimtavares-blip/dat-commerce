@@ -160,7 +160,7 @@ medusaIntegrationTestRunner({
     it('subscriptions, renewals + dunning, upsells, costs', async () => {
       const subs = (await api.get(`/reporting/v1/subscriptions?${range()}`, auth())).data.data
       const s = subs.find((x: any) => x.subscription_id === ids.sub)
-      expect(s).toMatchObject({ status: 'active', renewals_count: 1, orders_count: 2, total_paid_minor: 4999 + 6999, refunded_minor: 1000, cadence_days: 30, quantity: 3, plan: expect.stringMatching(/^ritora-relax@\d+:2\+1$/), funnel_id: 'rep-funnel' })
+      expect(s).toMatchObject({ status: 'active', renewals_count: 1, orders_count: 2, total_paid_minor: 4999 + 6999, refunded_minor: 1000, cadence_days: 28, quantity: 3, plan: expect.stringMatching(/^ritora-relax@\d+:2\+1$/), funnel_id: 'rep-funnel' })
       expect(subs.find((x: any) => x.subscription_id === ids.badSub)).toMatchObject({ status: 'past_due', failed_attempts: 1, is_past_due: true })
       const ren = (await api.get(`/reporting/v1/renewals?start_date=${today()}&end_date=${addDays(new Date(), 40).toISOString().slice(0, 10)}`, auth())).data.data
       expect(ren.find((r: any) => r.subscription_id === ids.sub && r.outcome === 'succeeded')).toMatchObject({ renewal_index: 1, order_id: ids.renewal, amount_minor: 6999 })
