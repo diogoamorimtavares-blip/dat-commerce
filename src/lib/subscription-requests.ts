@@ -82,7 +82,10 @@ export function validateRetentionConfig(c: RetentionConfig): string[] {
     if (!Array.isArray(v) || !v.length || v.length > 6 || v.some(n => !Number.isInteger(n) || n < min || n > max)) errs.push(`${k} must be 1..6 integers in ${min}..${max}`)
   }
   list('delay_days_options', 1, 60); list('pause_days_options', 7, 90); list('frequency_options_days', 28, 120)
-  const allowed = new Set(['smaller_pack', 'discount', 'skip_next', 'delay_next', 'swap_product', 'pause', 'support', 'comment'])
+  if (!isPosInt(c.price_hold_days, 730)) errs.push('price_hold_days must be an integer 1..730')
+  const ro = c.reason_order
+  if (!Array.isArray(ro) || !ro.length || ro.some(r => !CANCELLATION_REASONS.includes(r)) || new Set(ro).size !== ro.length) errs.push('reason_order must list known reasons, once each')
+  const allowed = new Set(['smaller_pack', 'one_pouch', 'discount', 'skip_next', 'delay_next', 'swap_product', 'pause', 'pause_price_hold', 'change_address', 'support', 'comment'])
   for (const r of CANCELLATION_REASONS) {
     const v = c.reasons?.[r]
     if (!Array.isArray(v) || v.some(a => !allowed.has(a))) errs.push(`reasons.${r} must list known alternatives`)
@@ -92,8 +95,10 @@ export function validateRetentionConfig(c: RetentionConfig): string[] {
 
 export async function loadRetentionConfig(container: any): Promise<RetentionConfig> {
   const [row] = await reqSvc(container).listDrRetentionConfigs({ brand: DEFAULT_BRAND })
-  if (!row) return structuredClone(DEFAULT_RETENTION_CONFIG)
-  return { ...structuredClone(DEFAULT_RETENTION_CONFIG), ...row.data, version: row.version }
+  const d = structuredClone(DEFAULT_RETENTION_CONFIG)
+  if (!row) return d
+  // a row stored before a reason / field existed keeps working: missing keys come from the defaults
+  return { ...d, ...row.data, discount: { ...d.discount, ...(row.data?.discount ?? {}) }, reasons: { ...d.reasons, ...(row.data?.reasons ?? {}) }, version: row.version }
 }
 
 /** Admin edit: merges the patch over the current config, validates, stores version + 1. */
@@ -120,13 +125,22 @@ export function retentionAlternatives(sub: any, reason: CancellationReason, cfg:
   const qty = packQty(sub)
   const out: RetentionAlternative[] = []
   for (const id of ids) {
-    if (id === 'smaller_pack') {
+    if (id === 'one_pouch') {
+      if (!product || qty <= 1) continue
+      out.push({ alternative_id: id, request: { type: 'change_quantity', payload: { quantity: 1 } }, renewal_price_minor: renewalPriceFor(offers, PRODUCT_SKUS[product], 1) })
+    } else if (id === 'pause_price_hold') {
+      if (sub.status !== 'active') continue
+      out.push({ alternative_id: id, request: { type: 'pause', payload: { days: cfg.pause_days_options[cfg.pause_days_options.length - 1] } }, options_days: [...cfg.pause_days_options], price_hold_days: cfg.price_hold_days })
+    } else if (id === 'change_address') {
+      // informational: the address is changed in the portal (subscription command update_address) or by support
+      out.push({ alternative_id: id, request: null, support_email: cfg.support_email })
+    } else if (id === 'smaller_pack') {
       const smaller = [...QUANTITY_OPTIONS].reverse().find(q => q < qty)
       if (!smaller || !product) continue
       out.push({ alternative_id: id, request: { type: 'change_quantity', payload: { quantity: smaller } }, renewal_price_minor: renewalPriceFor(offers, PRODUCT_SKUS[product], smaller) })
     } else if (id === 'discount') {
       if (!cfg.discount.enabled) continue
-      out.push({ alternative_id: id, request: { type: 'retention_discount', payload: { discount_percent: cfg.discount.percent, cycles: cfg.discount.cycles } }, discount_percent: cfg.discount.percent, cycles: cfg.discount.cycles })
+      out.push({ alternative_id: id, request: { type: 'retention_discount', payload: { discount_percent: cfg.discount.percent, cycles: cfg.discount.cycles } }, discount_percent: cfg.discount.percent, cycles: cfg.discount.cycles, guarantee_unchanged: true })
     } else if (id === 'skip_next') {
       if (sub.status !== 'active' || !sub.next_charge_at) continue
       out.push({ alternative_id: id, request: { type: 'skip_next', payload: {} } })
@@ -297,7 +311,8 @@ export async function retentionFor(container: any, sub: any, reason: Cancellatio
   const cfg = await loadRetentionConfig(container)
   return {
     alternatives: retentionAlternatives(sub, reason, cfg, await currentOffers(container)),
-    config: { support_email: cfg.support_email, delay_days_options: cfg.delay_days_options, pause_days_options: cfg.pause_days_options, frequency_options_days: cfg.frequency_options_days },
+    config: { support_email: cfg.support_email, delay_days_options: cfg.delay_days_options, pause_days_options: cfg.pause_days_options, frequency_options_days: cfg.frequency_options_days,
+      price_hold_days: cfg.price_hold_days, reason_order: cfg.reason_order, quantity_options: [...QUANTITY_OPTIONS] },
   }
 }
 
@@ -329,6 +344,7 @@ export async function getRequestAdmin(container: any, id: string) {
 
 const CANCEL_REASON_MAP: Record<CancellationReason, CancelReason> = {
   too_expensive: 'too_expensive', too_much_product: 'too_much_product', not_satisfied: 'no_results', temporary: 'moving_or_travel', delivery_issues: 'other', other: 'other',
+  travelling: 'moving_or_travel', not_noticed: 'no_results', try_other: 'taste_or_format', moving: 'moving_or_travel', still_cancel: 'other',
 }
 
 /** The subscription command that applies a request, or null for a manual type. */
@@ -365,6 +381,12 @@ export async function applyRequest(container: any, id: string, opts: { notes?: s
     const out: any = await runCommand(container, sub, cmd, `request:${r.id}`, now)
     subOut = (await subSvc(container).listDrSubscriptions({ id: sub.id }))[0] ?? subOut
     result = { applied: 'command', command: cmd, subscription_status: out?.subscription?.status ?? subOut.status }
+    if (r.alternative === 'pause_price_hold') {
+      // Price hold: a pause never changes the subscription's renewal price (renewal_price_minor / lines are untouched by the
+      // pause command), so the price is held; the commitment is recorded for the team / support with its end date.
+      const days = (await loadRetentionConfig(container)).price_hold_days
+      result = { ...result, price_hold_days: days, price_held_until: addDays(now, days).toISOString(), renewal_price_minor: subOut.renewal_price_minor }
+    }
   }
   const updated = await reqSvc(container).updateDrSubscriptionRequests({
     id: r.id, status: 'completed', result, resolved_at: now, resolved_by: opts.actor ?? null,
