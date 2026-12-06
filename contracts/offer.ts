@@ -31,9 +31,9 @@ export interface RenewalTerms {
   items: OfferItem[]
   price_minor: number            // each renewal
   shipping_minor: number
-  cadence_days: number           // MUST cover consumption: sum(qty × servings_days) unless multi_user
-  /** Explicit OWNER override: renew faster than one person consumes (Ritora 2026-12-05: 3 and 5 pouches every month).
-   *  The UI MUST then state the renewal quantity + monthly amount at every pay button. */
+  cadence_days: number           // MUST cover consumption: sum(qty × servings_days) − RENEWAL_LEAD_DAYS unless multi_user
+  /** Explicit OWNER override: renew faster than one person consumes (Ritora 2026-12-05: 3 and 5 pouches every renewal).
+   *  The UI MUST then state the renewal quantity + amount + cadence ("cada 28 días") at every pay button. */
   multi_user?: boolean
 }
 
@@ -51,6 +51,22 @@ export interface OfferBonus {
   kind: 'digital_guide' | 'gift_item'
   sku?: string                   // gift_item only — must be a real Medusa variant added as a $0 line
   first_order_only: boolean
+  /** Only these tiers get the bonus (absent = every tier). Ritora 2026-12-06: the guide is a 3+2 gift only. */
+  tier_ids?: string[]
+}
+
+/** Opt-in extra line on the SAME order (replaces order bumps for the complement + shipping protection, 2026-12-06).
+ *  NEVER pre-selected (EU CRD art. 22: no pre-ticked paid extras) — the buyer adds it with `addon_ids`. */
+export type AddonId = 'complement-relax' | 'complement-metabolism' | 'shipping-protection'
+export interface OfferAddon {
+  addon_id: AddonId | string
+  kind: 'product' | 'protection'
+  sku: string                    // real Medusa variant (protection: RIT-SHIP-PROTECT, not inventory-managed, never shipped to Supply)
+  qty: number                    // per order (protection: always 1, one per order)
+  acquisition: { price_minor: number; compare_at_minor?: number }   // first order / one-time order
+  renewal: { price_minor: number } | null                           // null ⇒ cannot recur
+  /** true ⇒ on a SUBSCRIPTION order the line joins the subscription and is charged + shipped at every renewal. */
+  recurring_on_subscription: boolean
 }
 
 export interface OfferVersion {
@@ -65,6 +81,9 @@ export interface OfferVersion {
   tiers: OfferTier[]
   default_purchase: 'subscription' | 'one_time'
   bonuses: OfferBonus[]
+  /** Opt-in add-ons (complement product, shipping protection). Absent on offers before v4 = none. */
+  addons?: OfferAddon[]
+  /** Legacy (old clients only): bump = the bumped offer's smallest tier at its one-time price. New storefronts send addon_ids. */
   order_bump_offer_ids: string[]
   post_purchase_offer_ids: string[]
 }
@@ -74,6 +93,17 @@ export const SKU_SUPPLY_DAYS: Record<string, number> = {
   'RIT-RELAX-POUCH-30': 30,
   'RIT-METAB-POUCH-30': 30,
 }
+
+/** Service SKUs: real Medusa variants (priced, on the order) that are NOT physical goods — no inventory, never sent to Supply. */
+export const SHIPPING_PROTECTION_SKU = 'RIT-SHIP-PROTECT'
+export const SERVICE_SKUS: readonly string[] = [SHIPPING_PROTECTION_SKU]
+
+/** Owner 2026-12-06: every NEW Ritora subscription renews every 28 days (all offers, all tiers). Existing subscription
+ *  records keep the cadence they were sold with (snapshotted at creation, never rewritten). */
+export const RITORA_CADENCE_DAYS = 28
+/** A renewal is charged and dispatched before the previous shipment runs out (transit time): the cadence may be up to this
+ *  many days shorter than one person's supply without the multi_user override (1 pouch = 30 days → 28-day cadence is valid). */
+export const RENEWAL_LEAD_DAYS = 2
 
 /** Throws on the defects found live on 2026-11-22 (cadence shorter than supply, etc). */
 export function validateOffer(o: OfferVersion): string[] {
@@ -86,7 +116,7 @@ export function validateOffer(o: OfferVersion): string[] {
     if (s) {
       const perPersonDays = Math.min(...s.renewal.items.map(i => (SKU_SUPPLY_DAYS[i.sku] ?? NaN) * i.qty))
       if (!Number.isFinite(perPersonDays)) errs.push(`${o.offer_id}/${t.tier_id}: unknown SKU supply days`)
-      else if (!s.renewal.multi_user && s.renewal.cadence_days < perPersonDays)
+      else if (!s.renewal.multi_user && s.renewal.cadence_days < perPersonDays - RENEWAL_LEAD_DAYS)
         errs.push(`${o.offer_id}/${t.tier_id}: renews every ${s.renewal.cadence_days}d but ships ${perPersonDays}d of product`)
       if (s.acquisition.compare_at_minor !== undefined && s.acquisition.compare_at_minor <= s.acquisition.price_minor)
         errs.push(`${o.offer_id}/${t.tier_id}: compare_at must exceed price`)
@@ -94,6 +124,22 @@ export function validateOffer(o: OfferVersion): string[] {
     for (const p of [s?.acquisition, s?.renewal, t.one_time]) {
       if (p && (!Number.isInteger(p.price_minor) || p.price_minor <= 0)) errs.push(`${o.offer_id}/${t.tier_id}: price must be positive minor units`)
     }
+  }
+  const tierIds = new Set(o.tiers.map(t => t.tier_id))
+  for (const b of o.bonuses) for (const tid of b.tier_ids ?? []) if (!tierIds.has(tid)) errs.push(`${o.offer_id}: bonus ${b.bonus_id} names unknown tier ${tid}`)
+  const seen = new Set<string>()
+  for (const a of o.addons ?? []) {
+    const at = `${o.offer_id}/addon ${a.addon_id}`
+    if (seen.has(a.addon_id)) errs.push(`${at}: duplicate addon_id`)
+    seen.add(a.addon_id)
+    if (!a.sku) errs.push(`${at}: sku required`)
+    if (!Number.isInteger(a.qty) || a.qty < 1) errs.push(`${at}: qty must be a positive integer`)
+    if (a.kind === 'protection' && (a.qty !== 1 || !SERVICE_SKUS.includes(a.sku))) errs.push(`${at}: protection is one ${SHIPPING_PROTECTION_SKU} per order`)
+    if (a.kind === 'product' && SERVICE_SKUS.includes(a.sku)) errs.push(`${at}: a product add-on cannot use a service SKU`)
+    if (!Number.isInteger(a.acquisition?.price_minor) || a.acquisition.price_minor <= 0) errs.push(`${at}: acquisition price must be positive minor units`)
+    if (a.acquisition?.compare_at_minor !== undefined && a.acquisition.compare_at_minor <= a.acquisition.price_minor) errs.push(`${at}: compare_at must exceed price`)
+    if (a.renewal && (!Number.isInteger(a.renewal.price_minor) || a.renewal.price_minor <= 0)) errs.push(`${at}: renewal price must be positive minor units`)
+    if (a.recurring_on_subscription && !a.renewal) errs.push(`${at}: recurring_on_subscription needs a renewal price`)
   }
   return errs
 }
